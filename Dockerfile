@@ -9,11 +9,11 @@
 FROM node:22-bookworm-slim AS frontend-builder
 WORKDIR /build/frontend
 
-COPY frontend/package.json frontend/package-lock.json* ./
+COPY frontend/package.json frontend/package-lock.json* frontend/.npmrc ./
 RUN npm ci
 
 COPY frontend/ ./
-ARG NEXT_PUBLIC_SUPABASE_URL="https://rzgbswkasiddobaaewrq.supabase.co"
+ARG NEXT_PUBLIC_SUPABASE_URL=""
 ARG NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=""
 ENV NEXT_TELEMETRY_DISABLED=1 \
     NODE_ENV=production \
@@ -54,10 +54,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     NEXT_TELEMETRY_DISABLED=1 \
     HOSTNAME="0.0.0.0"
 
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    libpq5 \
+    && rm -rf /var/lib/apt/lists/*
+
 # Copy Node.js 22 runtime directly from node:22-bookworm-slim (identical glibc)
 COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
 COPY --from=node:22-bookworm-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
-RUN ln -s /usr/local/bin/node /usr/bin/node
+RUN ln -sf /usr/local/bin/node /usr/bin/node
 
 WORKDIR /app
 
@@ -66,15 +72,19 @@ COPY --from=backend-builder /opt/venv /opt/venv
 COPY backend/app /app/backend/app
 COPY backend/veritas_engine.py /app/backend/veritas_engine.py
 
-# Copy Next.js standalone build & static assets
+# Copy Next.js standalone build, public assets & static chunks
+COPY --from=frontend-builder /build/frontend/public /app/frontend/public
 COPY --from=frontend-builder /build/frontend/.next/standalone /app/frontend
 COPY --from=frontend-builder /build/frontend/.next/static /app/frontend/.next/static
 
-# Copy launcher script
+# Copy launcher script and normalize CRLF line endings
 COPY scripts/start_render.sh /app/start_render.sh
-RUN chmod +x /app/start_render.sh
+RUN sed -i 's/\r$//' /app/start_render.sh && chmod +x /app/start_render.sh
 
 # Render binds to $PORT (typically 10000 on free tier)
 EXPOSE 10000 3000 8000
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8000/health || exit 1
 
 CMD ["/app/start_render.sh"]

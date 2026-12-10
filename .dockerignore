@@ -6,34 +6,39 @@
 # Environment & Secrets (NEVER bake into image)
 .env
 .env.*
+**/.env
+**/.env.*
 !.env.example
+!backend/.env.example
+!frontend/.env.local.example
 
 # Local SQLite databases & test caches
-*.db
-*.db-journal
-*.db-wal
-veritas.db
-test_veritas.db
-*.sqlite3
+**/*.db
+**/*.db-journal
+**/*.db-wal
+**/*.sqlite3
+**/.pytest_cache/
 
 # Python build & bytecode caches
-__pycache__/
-*.py[cod]
-*$py.class
-*.pytest_cache/
+**/__pycache__/
+**/*.py[cod]
+**/*$py.class
 .coverage
 htmlcov/
 dist/
 build/
-*.egg-info/
+**/*.egg-info/
 
-# Node & Frontend caches
-node_modules/
-.next/
-out/
+# Node & Frontend caches / host artifacts
+**/node_modules/
+**/.next/
+**/Next.js default/
+**/out/
+**/*.tsbuildinfo
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+.pnpm-debug.log*
 
 # OS & Temporary artifacts
 .DS_Store
