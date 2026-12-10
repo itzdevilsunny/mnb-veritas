@@ -17,6 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.benchmark import BenchmarkRunRequest, BenchmarkSuiteReport, execute_forensic_benchmark
 from app.services.alerting import dispatch_compliance_alert, send_test_webhook
 from app.services.audit_chain import (
+    clear_all_audit_records,
+    delete_audit_record,
     prepare_audit_log_entry,
     relink_audit_chain,
     verify_audit_chain_integrity,
@@ -1105,6 +1107,31 @@ async def relink_audit_chain_endpoint(
 ) -> dict[str, Any]:
     """Admin utility: canonically re-orders and cryptographically re-links all audit records."""
     return await relink_audit_chain(db)
+
+
+@router.delete("/audits/{audit_id}")
+async def delete_audit_endpoint(
+    audit_id: str,
+    db: AsyncSession = Depends(get_db_session),
+    client: AuthenticatedClient = Depends(verify_authenticated_client),
+) -> dict[str, Any]:
+    """Deletes a single audit record and canonically re-seals the remaining SHA-256 chain."""
+    res = await delete_audit_record(db, audit_id)
+    if res is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Audit log '{audit_id}' not found",
+        )
+    return res
+
+
+@router.delete("/audits")
+async def clear_all_audits_endpoint(
+    db: AsyncSession = Depends(get_db_session),
+    client: AuthenticatedClient = Depends(verify_authenticated_client),
+) -> dict[str, Any]:
+    """Clears all stored audit records and resets the SHA-256 ledger cleanly to GENESIS."""
+    return await clear_all_audit_records(db)
 
 
 @router.get("/audits/{audit_id}/certificate")

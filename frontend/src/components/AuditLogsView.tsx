@@ -18,6 +18,7 @@ import {
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import type { AuditChainStatus, AuditLogItem } from "@/types/veritas";
@@ -39,6 +40,10 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
 
   const [chainStatus, setChainStatus] = useState<AuditChainStatus | null>(null);
   const [chainLoading, setChainLoading] = useState<boolean>(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState<boolean>(false);
+  const [clearingAll, setClearingAll] = useState<boolean>(false);
 
   const fetchAudits = useCallback(async () => {
     setLoading(true);
@@ -83,6 +88,48 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
     void navigator.clipboard.writeText(text);
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 1800);
+  };
+
+  const handleDeleteAudit = async (auditId: string) => {
+    setDeletingId(auditId);
+    setError(null);
+    try {
+      const res = await fetch(`/api/audits/${encodeURIComponent(auditId)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || `Failed to delete audit ${auditId}`);
+      }
+      setConfirmDeleteId(null);
+      if (expandedId === auditId) setExpandedId(null);
+      await fetchAudits();
+      await verifyChain();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete audit log");
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleClearAllAudits = async () => {
+    setClearingAll(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/audits", { method: "DELETE" });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || "Failed to clear audit logs");
+      }
+      setConfirmClearAll(false);
+      setExpandedId(null);
+      await fetchAudits();
+      await verifyChain();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to clear audit logs");
+    } finally {
+      setClearingAll(false);
+    }
   };
 
   const formatDate = (iso: string) => {
@@ -297,6 +344,41 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
             <span>Export CSV</span>
           </button>
 
+          {audits.length > 0 &&
+            (confirmClearAll ? (
+              <div className="inline-flex items-center gap-1.5 rounded border border-[#B91C1C]/30 bg-[#FEF2F2] px-2 py-1">
+                <span className="text-[11px] font-semibold text-[#991B1B]">
+                  Delete all?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleClearAllAudits()}
+                  disabled={clearingAll}
+                  className="px-2 py-0.5 rounded bg-[#B91C1C] text-white text-[11px] font-semibold hover:bg-[#991B1B] transition-colors disabled:opacity-50"
+                >
+                  {clearingAll ? "Clearing..." : "Confirm"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearAll(false)}
+                  disabled={clearingAll}
+                  className="px-1.5 py-0.5 rounded bg-white border border-[#CBD5E1] text-[11px] font-semibold text-[#475569] hover:text-[#0F172A]"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmClearAll(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white border border-[#CBD5E1] text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2] hover:border-[#B91C1C]/30 transition-colors"
+                title="Delete all audit records and reset SHA-256 ledger"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Clear Logs</span>
+              </button>
+            ))}
+
           <button
             type="button"
             onClick={() => {
@@ -468,6 +550,36 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
                                 <ChevronDown className="w-3 h-3" />
                               )}
                             </button>
+                            {confirmDeleteId === item.audit_id ? (
+                              <span className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteAudit(item.audit_id)}
+                                  disabled={deletingId === item.audit_id}
+                                  className="px-2 py-1 rounded bg-[#B91C1C] text-white text-[11px] font-semibold hover:bg-[#991B1B] transition-colors disabled:opacity-50"
+                                >
+                                  {deletingId === item.audit_id ? "Deleting..." : "Confirm"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  disabled={deletingId === item.audit_id}
+                                  className="px-2 py-1 rounded bg-white border border-[#CBD5E1] text-[11px] font-semibold text-[#475569] hover:text-[#0F172A]"
+                                >
+                                  Cancel
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(item.audit_id)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white border border-[#CBD5E1] text-[11px] font-semibold text-[#B91C1C] hover:bg-[#FEF2F2] hover:border-[#B91C1C]/30 transition-colors"
+                                title="Delete audit record and re-seal SHA-256 chain"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Delete</span>
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>

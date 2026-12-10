@@ -25,3 +25,20 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ detail: "Backend unreachable" }, { status: 502 });
   }
 }
+
+export async function DELETE() {
+  const backendUrl = getBackendUrl();
+  const apiKey = getBackendApiKey();
+
+  try {
+    const res = await fetch(`${backendUrl}/v1/audits`, {
+      method: "DELETE",
+      headers: apiKey ? { "X-Veritas-Key": apiKey } : {},
+      cache: "no-store",
+    });
+    const data = await res.json().catch(() => ({}));
+    return NextResponse.json(data, { status: res.status });
+  } catch {
+    return NextResponse.json({ detail: "Backend unreachable" }, { status: 502 });
+  }
+}

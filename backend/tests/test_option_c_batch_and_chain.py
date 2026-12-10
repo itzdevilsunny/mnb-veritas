@@ -259,3 +259,42 @@ async def test_concurrent_audit_writes_preserve_chain_integrity(
         assert report["checked_count"] >= 10
         assert report["first_broken_audit_id"] is None
 
+
+@pytest.mark.asyncio
+async def test_delete_audit_preserves_chain_integrity(
+    client: httpx.AsyncClient,
+) -> None:
+    # 1. Create 3 sequential audit entries
+    r1 = await client.post("/v1/verify", json={"query": "Audit delete test query one", "policy": "standard"})
+    r2 = await client.post("/v1/verify", json={"query": "Audit delete test query two", "policy": "standard"})
+    r3 = await client.post("/v1/verify", json={"query": "Audit delete test query three", "policy": "standard"})
+    assert r1.status_code == 200 and r2.status_code == 200 and r3.status_code == 200
+    id2 = r2.json()["audit_id"]
+
+    # 2. Delete the middle entry and verify chain stays intact
+    del_res = await client.delete(f"/v1/audits/{id2}")
+    assert del_res.status_code == 200
+    assert del_res.json()["deleted_audit_id"] == id2
+    assert del_res.json()["chain"]["valid"] is True
+
+    # 3. Verify GET /v1/audits/verify-chain passes and deleted ID is absent
+    chain_res = await client.get("/v1/audits/verify-chain")
+    assert chain_res.status_code == 200
+    assert chain_res.json()["valid"] is True
+
+    list_res = await client.get("/v1/audits")
+    ids = [item["audit_id"] for item in list_res.json()]
+    assert id2 not in ids
+
+    # 4. Deleting missing audit_id returns 404
+    missing_res = await client.delete("/v1/audits/aud_does_not_exist")
+    assert missing_res.status_code == 404
+
+    # 5. Bulk clear resets chain cleanly to 0 records
+    clear_res = await client.delete("/v1/audits")
+    assert clear_res.status_code == 200
+    assert clear_res.json()["valid"] is True
+    empty_chain = await client.get("/v1/audits/verify-chain")
+    assert empty_chain.json()["checked_count"] == 0
+    assert empty_chain.json()["valid"] is True
+

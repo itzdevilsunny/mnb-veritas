@@ -5,7 +5,7 @@ import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from sqlalchemy import desc, select
+from sqlalchemy import delete, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db import VeritasAuditLog, utcnow
@@ -231,6 +231,51 @@ async def prepare_audit_log_entry(
     )
 
 
+async def _relink_audit_chain_unlocked(db: AsyncSession) -> dict[str, Any]:
+    """Internal helper assuming caller already holds get_audit_chain_lock()."""
+    stmt = select(VeritasAuditLog).order_by(
+        VeritasAuditLog.created_at.asc(), VeritasAuditLog.audit_id.asc()
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+    if not rows:
+        await db.commit()
+        return {
+            "relinked_count": 0,
+            "total_records": 0,
+            "valid": True,
+            "details": "Audit chain is empty.",
+        }
+
+    expected_prev = "GENESIS"
+    relinked_count = 0
+    for idx, row in enumerate(rows):
+        new_prev = "GENESIS" if idx == 0 else expected_prev
+        new_hash = compute_audit_record_hash(
+            prev_hash=new_prev,
+            audit_id=row.audit_id,
+            created_at=row.created_at,
+            verdict=row.verdict,
+            policy_applied=row.policy_applied,
+            primary_model=row.primary_model,
+            auditor_model=row.auditor_model,
+            claim_audits=row.claim_audits,
+        )
+        if row.prev_hash != new_prev or row.record_hash != new_hash:
+            row.prev_hash = new_prev
+            row.record_hash = new_hash
+            relinked_count += 1
+        expected_prev = new_hash
+
+    await db.commit()
+    logger.info("Relinked %d of %d audit records cleanly.", relinked_count, len(rows))
+    return {
+        "relinked_count": relinked_count,
+        "total_records": len(rows),
+        "valid": True,
+        "details": f"Relinked {relinked_count} of {len(rows)} records. Chain sealed canonically from GENESIS.",
+    }
+
+
 async def relink_audit_chain(db: AsyncSession) -> dict[str, Any]:
     """
     Idempotent repair helper: canonically orders all VeritasAuditLog records
@@ -238,40 +283,44 @@ async def relink_audit_chain(db: AsyncSession) -> dict[str, Any]:
     starting from 'GENESIS', and commits to heal any historical concurrency forks.
     """
     async with get_audit_chain_lock():
-        stmt = select(VeritasAuditLog).order_by(
-            VeritasAuditLog.created_at.asc(), VeritasAuditLog.audit_id.asc()
-        )
-        rows = (await db.execute(stmt)).scalars().all()
-        if not rows:
-            return {"relinked_count": 0, "total_records": 0, "valid": True, "details": "Audit chain is empty."}
+        return await _relink_audit_chain_unlocked(db)
 
-        expected_prev = "GENESIS"
-        relinked_count = 0
-        for idx, row in enumerate(rows):
-            new_prev = "GENESIS" if idx == 0 else expected_prev
-            new_hash = compute_audit_record_hash(
-                prev_hash=new_prev,
-                audit_id=row.audit_id,
-                created_at=row.created_at,
-                verdict=row.verdict,
-                policy_applied=row.policy_applied,
-                primary_model=row.primary_model,
-                auditor_model=row.auditor_model,
-                claim_audits=row.claim_audits,
-            )
-            if row.prev_hash != new_prev or row.record_hash != new_hash:
-                row.prev_hash = new_prev
-                row.record_hash = new_hash
-                relinked_count += 1
-            expected_prev = new_hash
 
-        await db.commit()
-        logger.info("Relinked %d of %d audit records cleanly.", relinked_count, len(rows))
+async def delete_audit_record(db: AsyncSession, audit_id: str) -> dict[str, Any] | None:
+    """
+    Deletes a single audit log entry under the chain lock and canonically re-links
+    remaining records so the tamper-evident SHA-256 chain stays unbroken.
+    Returns None if audit_id does not exist.
+    """
+    async with get_audit_chain_lock():
+        stmt = select(VeritasAuditLog).where(VeritasAuditLog.audit_id == audit_id)
+        row = (await db.execute(stmt)).scalar_one_or_none()
+        if not row:
+            return None
+        await db.delete(row)
+        await db.flush()
+        chain_info = await _relink_audit_chain_unlocked(db)
         return {
-            "relinked_count": relinked_count,
-            "total_records": len(rows),
+            "status": "ok",
+            "deleted_audit_id": audit_id,
+            "chain": chain_info,
+        }
+
+
+async def clear_all_audit_records(db: AsyncSession) -> dict[str, Any]:
+    """
+    Deletes all stored audit log entries under the chain lock, resetting
+    the SHA-256 ledger cleanly to empty GENESIS state.
+    """
+    async with get_audit_chain_lock():
+        res = await db.execute(delete(VeritasAuditLog))
+        deleted_count = int(res.rowcount or 0)
+        await db.commit()
+        return {
+            "status": "ok",
+            "deleted_count": deleted_count,
             "valid": True,
-            "details": f"Relinked {relinked_count} of {len(rows)} records. Chain sealed canonically from GENESIS.",
+            "details": f"Cleared {deleted_count} audit records. Chain reset to GENESIS.",
         }
 
 
