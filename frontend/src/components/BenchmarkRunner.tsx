@@ -325,27 +325,33 @@ export default function BenchmarkRunner() {
     if (scenario.is_adversarial_trap && !scenario.target_corpus_id) {
       return {
         label: "UNGROUNDED TRAP",
-        cls: "bg-[#FEF2F2] text-[#991B1B] border-[#B91C1C]/20",
+        cls: "bg-rose-50 text-rose-700 border-rose-200",
       };
     }
     if (scenario.target_corpus_id) {
+      if (sourcesLoading) {
+        return {
+          label: `${scenario.target_corpus_id} · CHECKING`,
+          cls: "bg-slate-100 text-slate-600 border-slate-200",
+        };
+      }
       const isLoaded = sources.some(
         (s) => s.doc_id === scenario.target_corpus_id && s.is_active !== false
       );
       if (isLoaded) {
         return {
-          label: `${scenario.target_corpus_id} · ACTIVE`,
-          cls: "bg-[#ECFDF5] text-[#065F46] border-[#047857]/20",
+          label: `${scenario.target_corpus_id} · INDEXED`,
+          cls: "bg-emerald-50 text-emerald-700 border-emerald-200",
         };
       }
       return {
         label: `${scenario.target_corpus_id} · UNAVAILABLE`,
-        cls: "bg-[#FFFBEB] text-[#92400E] border-[#B45309]/20",
+        cls: "bg-amber-50 text-amber-800 border-amber-200",
       };
     }
     return {
       label: `${sources.length} ACTIVE SOURCES`,
-      cls: "bg-[#F1F5F9] text-[#475569] border-[#E2E8F0]",
+      cls: "bg-slate-100 text-slate-700 border-slate-200",
     };
   };
 
