@@ -4,7 +4,7 @@ import math
 import re
 from datetime import date
 from typing import Any
-from app.models.schemas import SourceDoc
+from app.models.schemas import PolicyMode, SourceDoc
 
 
 def extract_trigrams(text: str) -> set[str]:
@@ -170,3 +170,127 @@ def retrieve_relevant_sources(
     expired_docs = [d for d in top_candidates if not d.is_valid_on(ref_date)]
 
     return valid_docs, expired_docs
+
+
+_STOPWORDS = {
+    "that", "this", "with", "from", "have", "will", "what", "which", "their", "about",
+    "would", "there", "could", "other", "into", "under", "where", "when", "were", "been",
+}
+
+
+def retrieve_tiered_sources(
+    sources: list[SourceDoc],
+    query: str,
+    ref_date: date,
+    policy: PolicyMode = PolicyMode.STRICT,
+    source_ids: list[str] | None = None,
+    query_embedding: list[float] | None = None,
+    rrf_k: int = 60,
+) -> tuple[list[SourceDoc], list[SourceDoc], int]:
+    """
+    Phase 2A: Policy-tiered hybrid retrieval:
+      - standard: up to 6 passages (single pass)
+      - balanced: up to 10 passages (single pass, primary/authority boosted)
+      - strict:   up to 16 passages across 3 passes (keyword -> trigram expansion -> vector/authority rerank),
+                  restricted strictly to is_primary=True approved sources.
+    Returns: (valid_docs, expired_docs, passes_executed)
+    """
+    active_pool = [
+        s for s in sources
+        if getattr(s, "is_active", True) is not False and (getattr(s, "metadata", {}) or {}).get("is_active", True) is not False
+    ]
+    if source_ids:
+        active_pool = [s for s in active_pool if s.doc_id in source_ids]
+
+    if policy == PolicyMode.STANDARD:
+        valid, expired = retrieve_relevant_sources(
+            sources=active_pool,
+            query=query,
+            ref_date=ref_date,
+            source_ids=source_ids,
+            max_count=6,
+            query_embedding=query_embedding,
+            rrf_k=rrf_k,
+        )
+        return valid, expired, 1
+
+    if policy == PolicyMode.BALANCED:
+        valid, expired = retrieve_relevant_sources(
+            sources=active_pool,
+            query=query,
+            ref_date=ref_date,
+            source_ids=source_ids,
+            max_count=10,
+            query_embedding=query_embedding,
+            rrf_k=rrf_k,
+        )
+        return valid, expired, 1
+
+    # STRICT: Enforce primary sources only & execute 3-pass retrieval up to 16 passages
+    primary_pool = [s for s in active_pool if getattr(s, "is_primary", True)]
+    if not primary_pool:
+        return [], [], 1
+
+    docs_by_id = {s.doc_id: s for s in primary_pool}
+    primary_doc_ids = {s.doc_id for s in primary_pool if s.is_primary}
+    doc_authority_tiers = {
+        s.doc_id: str(getattr(s, "authority_tier", "regulatory") or "regulatory")
+        for s in primary_pool
+    }
+
+    # Pass 1: Keyword retrieval
+    pass1_keywords = {w.lower() for w in re.findall(r"[a-zA-Z0-9]{3,}", query)}
+    pass1_scored: list[tuple[float, str]] = []
+    for doc in primary_pool:
+        haystack = f"{doc.title} {doc.text}".lower()
+        kw_hits = sum(1 for kw in pass1_keywords if kw in haystack)
+        kw_norm = kw_hits / max(1, len(pass1_keywords))
+        pass1_scored.append((kw_norm, doc.doc_id))
+    pass1_scored.sort(key=lambda x: x[0], reverse=True)
+    pass1_ranks = [doc_id for _, doc_id in pass1_scored]
+
+    # Pass 2: Trigram & salient term expansion from top Pass 1 candidates
+    expansion_terms: list[str] = []
+    for _, top_id in pass1_scored[:4]:
+        top_doc = docs_by_id[top_id]
+        terms = re.findall(r"[a-zA-Z0-9]{4,}", f"{top_doc.title} {top_doc.text}".lower())
+        for term in terms:
+            if term not in _STOPWORDS and term not in pass1_keywords and term not in expansion_terms:
+                expansion_terms.append(term)
+            if len(expansion_terms) >= 8:
+                break
+        if len(expansion_terms) >= 8:
+            break
+
+    expanded_query = f"{query} {' '.join(expansion_terms)}".strip()
+    pass2_scored: list[tuple[float, str]] = []
+    for doc in primary_pool:
+        haystack = f"{doc.title} {doc.text}".lower()
+        tri_sim = trigram_similarity(expanded_query, haystack)
+        pass2_scored.append((tri_sim, doc.doc_id))
+    pass2_scored.sort(key=lambda x: x[0], reverse=True)
+    pass2_ranks = [doc_id for _, doc_id in pass2_scored]
+
+    # Pass 3: Vector & Authority-Tier Rerank
+    ranked_lists = [pass1_ranks, pass2_ranks]
+    if query_embedding:
+        vec_scored = [
+            (cosine_similarity(query_embedding, doc.embedding) if doc.embedding else 0.0, doc.doc_id)
+            for doc in primary_pool
+        ]
+        vec_scored.sort(key=lambda x: x[0], reverse=True)
+        ranked_lists.append([doc_id for _, doc_id in vec_scored])
+
+    fused = reciprocal_rank_fusion(
+        ranked_lists=ranked_lists,
+        k=rrf_k,
+        primary_doc_ids=primary_doc_ids,
+        primary_boost=0.02,
+        doc_authority_tiers=doc_authority_tiers,
+    )
+    top_ids = [doc_id for doc_id, _ in fused[:16]]
+    top_candidates = [docs_by_id[doc_id] for doc_id in top_ids if doc_id in docs_by_id]
+
+    valid_docs = [d for d in top_candidates if d.is_valid_on(ref_date)]
+    expired_docs = [d for d in top_candidates if not d.is_valid_on(ref_date)]
+    return valid_docs, expired_docs, 3

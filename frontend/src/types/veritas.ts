@@ -2,6 +2,13 @@ export type LabProvider = "anthropic" | "openai" | "google" | "xai" | "ollama" |
 export type PolicyMode = "standard" | "balanced" | "strict";
 export type Verdict = "APPROVE" | "QUALIFY" | "ABSTAIN" | "ESCALATE";
 export type VeritasVerdict = Verdict;
+export type ClaimVerdict =
+  | "supported"
+  | "contradicted"
+  | "insufficient_evidence"
+  | "unverifiable"
+  | "not_applicable";
+export type DecisionLabel = "approve" | "qualify" | "abstain" | "human_review";
 
 export type CrossLabStatus = "entailed" | "rejected" | "unavailable" | "skipped";
 export type SourceStatus = "valid" | "expired" | "not_yet_valid" | "missing";
@@ -42,19 +49,45 @@ export interface ClaimAudit {
   claim_id: string;
   claim_text: string;
   is_factual: boolean;
+  is_critical?: boolean;
+  claim_verdict?: ClaimVerdict;
   matched_doc_id: string | null;
   verbatim_quote: string | null;
   source_status?: SourceStatus;
+  source_is_primary?: boolean;
   source_expired: boolean;
   quote_verified: boolean;
   numeric_mismatch: boolean;
   fy_mismatch: boolean;
   cross_lab_status?: CrossLabStatus;
   cross_lab_supported: boolean;
+  calibrated_confidence?: number | null;
   included_in_answer?: boolean;
   reasons: string[];
   page_number?: number | null;
   chunk_index?: number | null;
+}
+
+export interface RevisionClaimEntry {
+  claim_id: string;
+  claim_text: string;
+  claim_verdict: ClaimVerdict;
+  action: "kept" | "removed_with_correction" | "marked_unverified" | "not_applicable";
+  citation_index?: number | null;
+  matched_doc_id?: string | null;
+  correction_quote?: string | null;
+  reasons?: string[];
+}
+
+export interface RevisionSummary {
+  revised_answer: string;
+  citations: Array<Record<string, string>>;
+  removed_contradictions: RevisionClaimEntry[];
+  marked_unverified: RevisionClaimEntry[];
+  reverify_audit_id?: string | null;
+  reverify_verdict?: Verdict | null;
+  reverify_decision?: DecisionLabel | null;
+  zero_contradictions_confirmed: boolean;
 }
 
 export type ClaimAuditItem = ClaimAudit;
@@ -78,20 +111,26 @@ export interface GatewayTelemetry {
 export interface VerifyRequest {
   query: string;
   policy?: PolicyMode;
+  policy_mode?: PolicyMode;
   preferred_labs?: LabProvider[];
   reference_date?: string;
   inline_sources?: SourceInput[];
   source_ids?: string[];
+  include_revision?: boolean;
 }
 
 export interface VerifyResponse {
   audit_id: string;
   verdict: Verdict;
+  decision?: DecisionLabel;
   answer: string;
   policy_applied: PolicyMode;
+  calibrated_confidence?: number | null;
   telemetry: GatewayTelemetry;
   claim_audits: ClaimAudit[];
   warnings: string[];
+  revision?: RevisionSummary | null;
+  parent_audit_id?: string | null;
   created_at: string;
 }
 

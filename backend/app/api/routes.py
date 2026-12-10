@@ -50,12 +50,14 @@ from app.models.schemas import (
     BatchVerifyRequest,
     BatchVerifyResponse,
     BatchVerifySummary,
+    ClaimVerdict,
     ComplianceCertificateResponse,
     GatewayTelemetry,
     HumanReviewRequest,
     HumanReviewResponse,
     Lab,
     PolicyMode,
+    RevisionSummary,
     SourceCreateRequest,
     SourceExpiryUpdateRequest,
     SourceOut,
@@ -63,6 +65,7 @@ from app.models.schemas import (
     VerifyApiRequest,
     VerifyApiResponse,
 )
+from app.pipeline.s5_revision import assemble_revision_from_audits
 from app.pipeline.veritas_engine import SourceDoc, VeritasPipeline
 
 logger = logging.getLogger("veritas.api")
@@ -639,6 +642,7 @@ async def verify_query(
         ref_date=payload.reference_date,
         source_ids=payload.source_ids,
         query_embedding=query_emb,
+        include_revision=False,
     )
 
     elapsed_ms = int((time.perf_counter() - start_time) * 1000)
@@ -694,9 +698,54 @@ async def verify_query(
     db.add(audit_entry)
     await db.commit()
 
+    # Phase 2B: Deterministic Code-Assembled Revision + Automatic Re-Verification Pass
+    revision: RevisionSummary | None = None
+    parent_audit_ref: str | None = None
+    if payload.include_revision:
+        revision = assemble_revision_from_audits(report.claim_audits)
+        if revision.revised_answer and (revision.citations or revision.marked_unverified):
+            reverify_start = time.perf_counter()
+            reverify_report = await pipeline.run(
+                query=revision.revised_answer,
+                policy=payload.policy,
+                preferred_labs=payload.preferred_labs,
+                ref_date=payload.reference_date,
+                source_ids=payload.source_ids,
+                query_embedding=query_emb,
+                include_revision=False,
+            )
+            reverify_ms = int((time.perf_counter() - reverify_start) * 1000)
+            reverify_audit_id = f"aud_{hashlib.sha256(f'rev_{audit_id}_{time.time()}'.encode()).hexdigest()[:8]}"
+            reverify_entry = await prepare_audit_log_entry(
+                db,
+                audit_id=reverify_audit_id,
+                query_text=revision.revised_answer,
+                verdict=reverify_report.verdict.value,
+                answer=reverify_report.answer,
+                policy_applied=payload.policy.value,
+                primary_model=reverify_report.model_used,
+                auditor_model=reverify_report.auditor_model_used,
+                failover_triggered=getattr(llm_router, "last_failover_occurred", False),
+                latency_ms=reverify_ms,
+                estimated_cost_usd=reverify_report.estimated_cost_usd,
+                claim_audits=[c.model_dump() for c in reverify_report.claim_audits],
+                warnings=[f"parent_audit_id:{audit_id}", *reverify_report.warnings],
+                created_at=datetime.now(timezone.utc),
+            )
+            db.add(reverify_entry)
+            await db.commit()
+            revision.reverify_audit_id = reverify_audit_id
+            revision.reverify_verdict = reverify_report.verdict
+            revision.reverify_decision = reverify_report.verdict.decision_label
+            revision.zero_contradictions_confirmed = not any(
+                c.claim_verdict == ClaimVerdict.CONTRADICTED for c in reverify_report.claim_audits
+            )
+            parent_audit_ref = audit_id
+        else:
+            revision.zero_contradictions_confirmed = not bool(revision.removed_contradictions)
+
     settings = get_settings()
     if report.verdict in {Verdict.ABSTAIN, Verdict.QUALIFY} and settings.COMPLIANCE_WEBHOOK_URL:
-        import asyncio
         asyncio.create_task(
             dispatch_compliance_alert(
                 event_type=f"VERDICT_{report.verdict.value}",
@@ -712,11 +761,15 @@ async def verify_query(
     return VerifyApiResponse(
         audit_id=audit_id,
         verdict=report.verdict,
+        decision=report.verdict.decision_label,
         answer=report.answer,
         policy_applied=payload.policy,
+        calibrated_confidence=None,
         telemetry=telemetry,
         claim_audits=report.claim_audits,
         warnings=report.warnings,
+        revision=revision,
+        parent_audit_id=parent_audit_ref,
         created_at=audit_entry.created_at,
     )
 
@@ -825,14 +878,67 @@ async def verify_query_stream(
             db.add(audit_entry)
             await db.commit()
 
+            revision_dict = None
+            parent_audit_ref = None
+            if payload.include_revision:
+                from app.models.schemas import ClaimAuditResult as _ClaimAuditResult
+
+                parsed_audits = [_ClaimAuditResult.model_validate(c) for c in claim_audits_raw]
+                rev = assemble_revision_from_audits(parsed_audits)
+                if rev.revised_answer and (rev.citations or rev.marked_unverified):
+                    reverify_report = await pipeline.run(
+                        query=rev.revised_answer,
+                        policy=payload.policy,
+                        preferred_labs=payload.preferred_labs,
+                        ref_date=payload.reference_date,
+                        source_ids=payload.source_ids,
+                        query_embedding=query_emb,
+                        include_revision=False,
+                    )
+                    reverify_audit_id = f"aud_{hashlib.sha256(f'rev_{audit_id}_{time.time()}'.encode()).hexdigest()[:8]}"
+                    reverify_entry = await prepare_audit_log_entry(
+                        db,
+                        audit_id=reverify_audit_id,
+                        query_text=rev.revised_answer,
+                        verdict=reverify_report.verdict.value,
+                        answer=reverify_report.answer,
+                        policy_applied=payload.policy.value,
+                        primary_model=reverify_report.model_used,
+                        auditor_model=reverify_report.auditor_model_used,
+                        failover_triggered=getattr(llm_router, "last_failover_occurred", False),
+                        latency_ms=0,
+                        estimated_cost_usd=reverify_report.estimated_cost_usd,
+                        claim_audits=[c.model_dump() for c in reverify_report.claim_audits],
+                        warnings=[f"parent_audit_id:{audit_id}", *reverify_report.warnings],
+                        created_at=datetime.now(timezone.utc),
+                    )
+                    db.add(reverify_entry)
+                    await db.commit()
+                    rev.reverify_audit_id = reverify_audit_id
+                    rev.reverify_verdict = reverify_report.verdict
+                    rev.reverify_decision = reverify_report.verdict.decision_label
+                    rev.zero_contradictions_confirmed = not any(
+                        c.claim_verdict == ClaimVerdict.CONTRADICTED for c in reverify_report.claim_audits
+                    )
+                    parent_audit_ref = audit_id
+                else:
+                    rev.zero_contradictions_confirmed = not bool(rev.removed_contradictions)
+                revision_dict = rev.model_dump()
+
+            verdict_val = rep.get("verdict")
+            decision_val = rep.get("decision") or (Verdict(verdict_val).decision_label if verdict_val else None)
             result_out = {
                 "audit_id": audit_id,
-                "verdict": rep.get("verdict"),
+                "verdict": verdict_val,
+                "decision": decision_val,
                 "answer": rep.get("answer"),
                 "policy_applied": payload.policy.value,
+                "calibrated_confidence": None,
                 "telemetry": telemetry.model_dump(),
                 "claim_audits": claim_audits_raw,
                 "warnings": rep.get("warnings", []),
+                "revision": revision_dict,
+                "parent_audit_id": parent_audit_ref,
                 "created_at": audit_entry.created_at.isoformat(),
             }
             yield f"data: {json.dumps({'stage': 5, 'name': 'COMPLETE', 'progress': 100, 'result': result_out}, default=str)}\n\n"

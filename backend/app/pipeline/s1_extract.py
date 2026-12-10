@@ -5,6 +5,7 @@ from app.gateway.base import LLMProvider
 from app.gateway.router import VeritasRouter
 from app.models.schemas import ExtractionBundle, Lab, SourceDoc
 from app.pipeline.jsonutil import parse_json_object, strip_fences
+from app.pipeline.s3_examine_code import deterministic_rule_based_extract
 
 logger = logging.getLogger("veritas.pipeline.s1_extract")
 
@@ -40,7 +41,7 @@ async def extract_claims(
         )
     except Exception as exc:
         logger.warning("Zero-PII Telemetry: Extraction failed across all real providers: %s", exc)
-        return ExtractionBundle(draft_answer="No answer possible", claims=[]), None, False
+        return deterministic_rule_based_extract(query, candidate_docs), None, False
 
     try:
         parsed = parse_json_object(raw)

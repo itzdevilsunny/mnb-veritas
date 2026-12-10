@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.models.schemas import ClaimAuditResult, Verdict, VerificationReport
+from app.models.schemas import ClaimAuditResult, RevisionSummary, Verdict, VerificationReport
 
 
 def build_verification_report(
@@ -12,11 +12,14 @@ def build_verification_report(
     warnings: list[str],
     latency_ms: int = 0,
     failure_reason: str | None = None,
+    examiner_mode: str = "llm",
+    revision: RevisionSummary | None = None,
 ) -> VerificationReport:
     """
     Stage 5: Structured Report Builder with full audit trail.
     Strictly calculates real token and cost telemetry; never emits synthetic
     fallback figures when LLM calls were not executed or claims were 0.
+    Omits uncalibrated decorative confidence scores (calibrated_confidence=None).
     """
     total_claims = len(claim_audits)
     is_exhausted = model_used == "provider_exhausted"
@@ -34,7 +37,7 @@ def build_verification_report(
         concord_pct = 0.0
 
     # If no LLM ran or provider was exhausted, usage is strictly 0
-    if is_exhausted or is_abstain_no_answer and total_claims == 0:
+    if is_exhausted or (is_abstain_no_answer and total_claims == 0):
         tokens_in = 0
         tokens_out = 0
         estimated_cost_usd = 0.0
@@ -46,14 +49,18 @@ def build_verification_report(
 
     return VerificationReport(
         verdict=verdict,
+        decision=verdict.decision_label,
         answer=final_answer,
         model_used=model_used,
         auditor_model_used=auditor_model_used,
+        examiner_mode=examiner_mode,
         claim_audits=claim_audits,
         warnings=warnings,
         numeric_concord_pct=concord_pct,
+        calibrated_confidence=None,
         tokens_in=tokens_in,
         tokens_out=tokens_out,
         estimated_cost_usd=estimated_cost_usd,
         failure_reason=failure_reason,
+        revision=revision,
     )

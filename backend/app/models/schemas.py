@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 
@@ -27,6 +27,24 @@ class Verdict(str, Enum):
     QUALIFY = "QUALIFY"
     ABSTAIN = "ABSTAIN"
     ESCALATE = "ESCALATE"
+
+    @property
+    def decision_label(self) -> str:
+        mapping = {
+            Verdict.APPROVE: "approve",
+            Verdict.QUALIFY: "qualify",
+            Verdict.ABSTAIN: "abstain",
+            Verdict.ESCALATE: "human_review",
+        }
+        return mapping[self]
+
+
+class ClaimVerdict(str, Enum):
+    SUPPORTED = "supported"
+    CONTRADICTED = "contradicted"
+    INSUFFICIENT_EVIDENCE = "insufficient_evidence"
+    UNVERIFIABLE = "unverifiable"
+    NOT_APPLICABLE = "not_applicable"
 
 
 class AuthorityTier(str, Enum):
@@ -79,11 +97,18 @@ class ClaimAuditResult(BaseModel):
     claim_text: str
     is_factual: bool = True
     is_critical: bool = False
+    claim_verdict: ClaimVerdict | None = None
     quote_verified: bool = False
     source_expired: bool = False
+    source_is_primary: bool = True
     numeric_mismatch: bool = False
     fy_mismatch: bool = False
     cross_lab_supported: bool = False
+    cross_lab_status: str | None = None
+    calibrated_confidence: float | None = Field(
+        default=None,
+        description="Strictly null unless calibrated against labelled benchmark data.",
+    )
     reasons: list[str] = Field(default_factory=list)
     matched_doc_id: str | None = None
     verbatim_quote: str | None = None
@@ -91,18 +116,44 @@ class ClaimAuditResult(BaseModel):
     chunk_index: int | None = None
 
 
+class RevisionClaimEntry(BaseModel):
+    claim_id: str
+    claim_text: str
+    claim_verdict: ClaimVerdict
+    action: Literal["kept", "removed_with_correction", "marked_unverified", "not_applicable"]
+    citation_index: int | None = None
+    matched_doc_id: str | None = None
+    correction_quote: str | None = None
+    reasons: list[str] = Field(default_factory=list)
+
+
+class RevisionSummary(BaseModel):
+    revised_answer: str
+    citations: list[dict[str, str]] = Field(default_factory=list)
+    removed_contradictions: list[RevisionClaimEntry] = Field(default_factory=list)
+    marked_unverified: list[RevisionClaimEntry] = Field(default_factory=list)
+    reverify_audit_id: str | None = None
+    reverify_verdict: Verdict | None = None
+    reverify_decision: str | None = None
+    zero_contradictions_confirmed: bool = False
+
+
 class VerificationReport(BaseModel):
     verdict: Verdict
+    decision: str | None = None
     answer: str
     model_used: str
     auditor_model_used: str | None
     claim_audits: list[ClaimAuditResult]
     warnings: list[str] = Field(default_factory=list)
     numeric_concord_pct: float = 100.0
+    calibrated_confidence: float | None = None
     tokens_in: int = 0
     tokens_out: int = 0
     estimated_cost_usd: float = 0.0
     failure_reason: str | None = None
+    examiner_mode: str = "llm"
+    revision: RevisionSummary | None = None
 
 
 # --- API Request & Response Schemas ---
@@ -167,6 +218,7 @@ class VerifyApiRequest(BaseModel):
     reference_date: date | None = None
     inline_sources: list[SourceCreateRequest] | None = None
     source_ids: list[str] | None = None
+    include_revision: bool = False
 
     @model_validator(mode="before")
     @classmethod
@@ -180,12 +232,16 @@ class VerifyApiRequest(BaseModel):
 class VerifyApiResponse(BaseModel):
     audit_id: str
     verdict: Verdict
+    decision: str | None = None
     answer: str
     policy_applied: PolicyMode
     telemetry: GatewayTelemetry
     claim_audits: list[ClaimAuditResult]
     warnings: list[str]
     created_at: datetime
+    calibrated_confidence: float | None = None
+    revision: RevisionSummary | None = None
+    parent_audit_id: str | None = None
 
 
 class AuditLogListItem(BaseModel):
