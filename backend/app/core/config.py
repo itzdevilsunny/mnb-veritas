@@ -83,6 +83,10 @@ class Settings(BaseSettings):
     VERITAS_SIGNING_PRIVATE_KEY: str | None = None
     LEDGER_IMMUTABLE_MODE: bool = True
 
+    # Organization Isolation, No-Content & Retention Defaults (Phase 5)
+    DEFAULT_RETENTION_DAYS: int | None = None
+    ENABLE_STARTUP_RETENTION_SWEEP: bool = True
+
 
 @lru_cache
 def get_settings() -> Settings:

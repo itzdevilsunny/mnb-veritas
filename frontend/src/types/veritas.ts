@@ -136,9 +136,15 @@ export interface VerifyResponse {
 
 export interface AuditRow {
   audit_id: string;
-  query_text: string;
+  org_id?: string;
+  project_id?: string;
+  query_text: string | null;
   verdict: Verdict;
-  answer: string;
+  answer: string | null;
+  query_sha256?: string | null;
+  answer_sha256?: string | null;
+  answer_length?: number | null;
+  content_redacted?: boolean;
   policy_applied: PolicyMode | string;
   primary_model: string;
   auditor_model: string | null;
@@ -295,6 +301,12 @@ export interface BenchmarkSuiteReport {
   hallucination_catch_rate_pct: number;
   avg_latency_ms: number;
   total_estimated_cost_usd: number;
+  negative_cases_count?: number;
+  false_approvals_count?: number;
+  false_approval_rate?: number;
+  wilson_95_ci_low?: number;
+  wilson_95_ci_high?: number;
+  release_gate_passed?: boolean;
   cases: BenchmarkCaseResult[];
 }
 

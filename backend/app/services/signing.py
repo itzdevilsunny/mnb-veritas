@@ -157,8 +157,8 @@ def build_receipt_core(
     *,
     audit_id: str,
     created_at: Any,
-    query_text: str,
-    answer: str,
+    query_text: str | None,
+    answer: str | None,
     verdict: str,
     policy_applied: str,
     primary_model: str,
@@ -166,10 +166,13 @@ def build_receipt_core(
     claim_audits: list[dict[str, Any]] | None,
     record_hash: str | None,
     seq_index: int | None,
+    query_sha256: str | None = None,
+    answer_sha256: str | None = None,
+    answer_length: int | None = None,
 ) -> dict[str, Any]:
     """
     Builds the immutable core of a Zero-PII Proof Receipt before leaf hashing and signing.
-    All query, answer, and claim texts are hashed using SHA-256.
+    Supports both live plaintext and redacted/no-content rows where SHA-256 digests were precomputed.
     """
     claim_digests: list[dict[str, Any]] = []
     source_id_set: set[str] = set()
@@ -177,6 +180,8 @@ def build_receipt_core(
     for idx, c in enumerate(claim_audits or [], start=1):
         claim_id = str(c.get("claim_id") or f"c{idx}")
         c_text = str(c.get("claim_text") or "")
+        pre_sha = c.get("claim_text_sha256")
+        c_sha = str(pre_sha) if pre_sha else hashlib.sha256(c_text.encode("utf-8")).hexdigest()
         raw_verdict = c.get("claim_verdict")
         if hasattr(raw_verdict, "value"):
             c_verdict = str(raw_verdict.value)
@@ -190,7 +195,7 @@ def build_receipt_core(
         claim_digests.append(
             {
                 "claim_id": claim_id,
-                "claim_text_sha256": hashlib.sha256(c_text.encode("utf-8")).hexdigest(),
+                "claim_text_sha256": c_sha,
                 "claim_verdict": c_verdict,
                 "matched_doc_id": matched_doc,
                 "quote_verified": bool(c.get("quote_verified")),
@@ -203,6 +208,10 @@ def build_receipt_core(
     except Exception:
         decision = verdict.lower()
 
+    resolved_query_sha = query_sha256 or hashlib.sha256((query_text or "").encode("utf-8")).hexdigest()
+    resolved_answer_sha = answer_sha256 or hashlib.sha256((answer or "").encode("utf-8")).hexdigest()
+    resolved_answer_len = answer_length if answer_length is not None else len(answer or "")
+
     pub_info = get_public_key_info()
     return {
         "receipt_version": "1.0",
@@ -212,9 +221,9 @@ def build_receipt_core(
         "decision": decision,
         "verdict": verdict.upper(),
         "timestamp": _canonical_receipt_timestamp(created_at),
-        "query_sha256": hashlib.sha256((query_text or "").encode("utf-8")).hexdigest(),
-        "answer_sha256": hashlib.sha256((answer or "").encode("utf-8")).hexdigest(),
-        "answer_length": len(answer or ""),
+        "query_sha256": resolved_query_sha,
+        "answer_sha256": resolved_answer_sha,
+        "answer_length": resolved_answer_len,
         "claims_digest": claims_digest,
         "claim_verdicts": claim_digests,
         "source_ids": sorted(source_id_set),
@@ -235,8 +244,8 @@ def sign_proof_receipt(
     *,
     audit_id: str,
     created_at: Any,
-    query_text: str,
-    answer: str,
+    query_text: str | None,
+    answer: str | None,
     verdict: str,
     policy_applied: str,
     primary_model: str,
@@ -245,6 +254,9 @@ def sign_proof_receipt(
     record_hash: str | None,
     seq_index: int | None,
     leaf_hash: str | None,
+    query_sha256: str | None = None,
+    answer_sha256: str | None = None,
+    answer_length: int | None = None,
 ) -> dict[str, Any]:
     """Builds and Ed25519-signs a full canonical Proof Receipt."""
     core = build_receipt_core(
@@ -259,6 +271,9 @@ def sign_proof_receipt(
         claim_audits=claim_audits,
         record_hash=record_hash,
         seq_index=seq_index,
+        query_sha256=query_sha256,
+        answer_sha256=answer_sha256,
+        answer_length=answer_length,
     )
     receipt_sha256 = compute_receipt_sha256(core)
     signable = {

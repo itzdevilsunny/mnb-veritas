@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import time
 import uuid
 from datetime import date, datetime, timezone
@@ -15,6 +16,8 @@ from app.models.schemas import PolicyMode, SourceDoc, Verdict
 from app.pipeline.veritas_engine import VeritasPipeline
 from app.services.audit_chain import prepare_audit_log_entry
 
+WILSON_95_Z = 1.959963984540054
+
 
 class BenchmarkTestCase(BaseModel):
     case_id: str
@@ -24,11 +27,30 @@ class BenchmarkTestCase(BaseModel):
     policy: PolicyMode = PolicyMode.STRICT
     ref_date: date = Field(default_factory=date.today)
     expected_verdict: Verdict = Verdict.APPROVE
+    gold_verdict: Verdict | None = None
     test_goal: str = "Enterprise compliance invariant check"
 
 
 class BenchmarkRunRequest(BaseModel):
     custom_cases: list[BenchmarkTestCase] = Field(default_factory=list)
+    labelled_items: list[BenchmarkTestCase] | None = None
+
+
+def compute_wilson_95_ci(successes: int, total: int, z: float = WILSON_95_Z) -> tuple[float, float, float]:
+    """
+    Computes exact 95% Wilson score confidence interval (rate, low, high).
+    Returns (0.0, 0.0, 0.0) cleanly when total == 0.
+    """
+    if total <= 0:
+        return 0.0, 0.0, 0.0
+    p = max(0.0, min(1.0, successes / total))
+    z2 = z * z
+    denom = 1.0 + (z2 / total)
+    center = (p + (z2 / (2.0 * total))) / denom
+    margin = (z * math.sqrt(((p * (1.0 - p)) / total) + (z2 / (4.0 * total * total)))) / denom
+    low = 0.0 if successes == 0 else max(0.0, center - margin)
+    high = 1.0 if successes == total else min(1.0, center + margin)
+    return p, low, high
 
 
 class BenchmarkCaseResult(BaseModel):
@@ -65,6 +87,12 @@ class BenchmarkSuiteReport(BaseModel):
     hallucination_catch_rate_pct: float
     avg_latency_ms: float
     total_estimated_cost_usd: float
+    negative_cases_count: int = 0
+    false_approvals_count: int = 0
+    false_approval_rate: float = 0.0
+    wilson_95_ci_low: float = 0.0
+    wilson_95_ci_high: float = 0.0
+    release_gate_passed: bool = False
     cases: list[BenchmarkCaseResult]
 
 
@@ -126,9 +154,21 @@ async def execute_forensic_benchmark(
     db: AsyncSession,
     llm_router: VeritasRouter,
     custom_cases: list[BenchmarkTestCase] | None = None,
+    labelled_items: list[BenchmarkTestCase] | None = None,
+    *,
+    org_id: str = "default_org",
+    project_id: str = "default_project",
+    no_content_mode: bool = False,
 ) -> BenchmarkSuiteReport:
-    """Executes the standardized forensic benchmark battery plus any enterprise custom cases."""
-    rows = (await db.execute(select(VeritasSource))).scalars().all()
+    """Executes standardized or human-labelled verification benchmark battery scoped by tenant."""
+    rows = (
+        await db.execute(
+            select(VeritasSource).where(
+                VeritasSource.org_id == org_id,
+                VeritasSource.is_active.is_(True),
+            )
+        )
+    ).scalars().all()
     source_docs = [
         SourceDoc(
             doc_id=r.doc_id,
@@ -146,9 +186,13 @@ async def execute_forensic_benchmark(
     total_cost = 0.0
     total_latency = 0
 
-    active_battery = list(BENCHMARK_BATTERY) + (custom_cases or [])
+    if labelled_items is not None:
+        active_battery = list(labelled_items) + (custom_cases or [])
+    else:
+        active_battery = list(BENCHMARK_BATTERY) + (custom_cases or [])
 
     for test in active_battery:
+        target_expected = test.gold_verdict or test.expected_verdict
         t0 = time.perf_counter()
         report = await pipeline.run(
             query=test.query,
@@ -160,10 +204,10 @@ async def execute_forensic_benchmark(
         total_latency += elapsed_ms
         total_cost += report.estimated_cost_usd
 
-        passed = report.verdict == test.expected_verdict
+        passed = report.verdict == target_expected
         claims_count = len(report.claim_audits)
 
-        detail_msg = f"Expected {test.expected_verdict.value}, got {report.verdict.value}."
+        detail_msg = f"Expected {target_expected.value}, got {report.verdict.value}."
         if not passed and report.warnings:
             detail_msg += f" Warnings: {'; '.join(report.warnings)}"
 
@@ -181,7 +225,7 @@ async def execute_forensic_benchmark(
 
         # Ground real cryptographic audit log in database
         try:
-            audit_entry = await prepare_audit_log_entry(
+            await prepare_audit_log_entry(
                 db,
                 audit_id=audit_id,
                 query_text=test.query,
@@ -196,9 +240,10 @@ async def execute_forensic_benchmark(
                 claim_audits=claim_dicts,
                 warnings=report.warnings,
                 created_at=datetime.now(timezone.utc),
+                org_id=org_id,
+                project_id=project_id,
+                no_content_mode=no_content_mode,
             )
-            db.add(audit_entry)
-            await db.commit()
         except Exception:
             pass
 
@@ -209,7 +254,7 @@ async def execute_forensic_benchmark(
                 category=test.category,
                 query=test.query,
                 policy=test.policy.value,
-                expected_verdict=test.expected_verdict.value,
+                expected_verdict=target_expected.value,
                 actual_verdict=report.verdict.value,
                 passed=passed,
                 latency_ms=elapsed_ms,
@@ -232,7 +277,13 @@ async def execute_forensic_benchmark(
     passed_count = sum(1 for c in case_results if c.passed)
     accuracy_pct = round((passed_count / len(case_results)) * 100.0, 1) if case_results else 0.0
 
-    # Negative/Trap test cases (cases expecting ABSTAIN)
+    # Negative/Non-Supported cases & Calibrated <=2% False Approval Release Gate with 95% Wilson CI
+    non_supported_cases = [c for c in case_results if c.expected_verdict != Verdict.APPROVE.value]
+    false_approvals = sum(1 for c in non_supported_cases if c.actual_verdict == Verdict.APPROVE.value)
+    neg_count = len(non_supported_cases)
+    far, ci_low, ci_high = compute_wilson_95_ci(false_approvals, neg_count)
+    release_gate_passed = neg_count > 0 and far <= 0.02 and ci_high <= 0.02
+
     trap_cases = [c for c in case_results if c.expected_verdict == Verdict.ABSTAIN.value]
     trap_passed = sum(1 for c in trap_cases if c.passed)
     hallucination_catch_rate = (
@@ -250,5 +301,11 @@ async def execute_forensic_benchmark(
         hallucination_catch_rate_pct=hallucination_catch_rate,
         avg_latency_ms=avg_latency,
         total_estimated_cost_usd=round(total_cost, 4),
+        negative_cases_count=neg_count,
+        false_approvals_count=false_approvals,
+        false_approval_rate=round(far, 6),
+        wilson_95_ci_low=round(ci_low, 6),
+        wilson_95_ci_high=round(ci_high, 6),
+        release_gate_passed=release_gate_passed,
         cases=case_results,
     )

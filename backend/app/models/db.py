@@ -61,6 +61,8 @@ class VeritasSource(Base):
     __tablename__ = "veritas_sources"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default="default_org", server_default="default_org", index=True, nullable=False)
+    project_id: Mapped[str] = mapped_column(String(64), default="default_project", server_default="default_project", index=True, nullable=False)
     doc_id: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
@@ -86,6 +88,8 @@ class VeritasAppKey(Base):
     __tablename__ = "veritas_app_keys"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default="default_org", server_default="default_org", index=True, nullable=False)
+    project_id: Mapped[str] = mapped_column(String(64), default="default_project", server_default="default_project", index=True, nullable=False)
     app_name: Mapped[str] = mapped_column(String(64), nullable=False)
     key_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
     sha256_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
@@ -104,9 +108,15 @@ class VeritasAuditLog(Base):
     audit_id: Mapped[str] = mapped_column(
         String(40), primary_key=True, default=lambda: f"aud_{uuid.uuid4().hex[:8]}"
     )
-    query_text: Mapped[str] = mapped_column(Text, nullable=False)
+    org_id: Mapped[str] = mapped_column(String(64), default="default_org", server_default="default_org", index=True, nullable=False)
+    project_id: Mapped[str] = mapped_column(String(64), default="default_project", server_default="default_project", index=True, nullable=False)
+    query_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     verdict: Mapped[str] = mapped_column(String(24), index=True, nullable=False)
-    answer: Mapped[str] = mapped_column(Text, nullable=False)
+    answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    query_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    answer_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    answer_length: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    content_redacted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     policy_applied: Mapped[str] = mapped_column(String(24), index=True, nullable=False)
     primary_model: Mapped[str] = mapped_column(String(100), nullable=False)
     auditor_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
@@ -122,13 +132,29 @@ class VeritasAuditLog(Base):
     )
 
 
+class VeritasProjectPolicy(Base):
+    """Per-organization & per-project governance configuration (no-content mode, retention)."""
+
+    __tablename__ = "veritas_project_policies"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default="default_org", server_default="default_org", index=True, nullable=False)
+    project_id: Mapped[str] = mapped_column(String(64), default="default_project", server_default="default_project", index=True, nullable=False)
+    no_content_mode: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
 class VeritasLedgerEntry(Base):
     """Append-only RFC 9162 Merkle ledger entry bound to a single audit record."""
 
     __tablename__ = "veritas_ledger_entries"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    org_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    org_id: Mapped[str] = mapped_column(String(64), default="default_org", server_default="default_org", nullable=False, index=True)
+    project_id: Mapped[str] = mapped_column(String(64), default="default_project", server_default="default_project", nullable=False, index=True)
     audit_id: Mapped[str] = mapped_column(String(40), unique=True, index=True, nullable=False)
     seq_index: Mapped[int] = mapped_column(Integer, unique=True, index=True, nullable=False)
     leaf_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)

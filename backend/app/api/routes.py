@@ -38,7 +38,14 @@ from app.gateway.registry import build_default_router
 from app.gateway.router import VeritasRouter
 from app.ingestion.parser import extract_pdf_chunks
 from app.services.embeddings import generate_embedding, generate_embeddings_batch
-from app.models.db import VeritasAppKey, VeritasAuditLog, VeritasLedgerEntry, VeritasSource, utcnow
+from app.models.db import (
+    VeritasAppKey,
+    VeritasAuditLog,
+    VeritasLedgerEntry,
+    VeritasProjectPolicy,
+    VeritasSource,
+    utcnow,
+)
 from app.models.schemas import (
     AppKeyCreatedResponse,
     AppKeyCreateRequest,
@@ -59,8 +66,12 @@ from app.models.schemas import (
     LedgerProofResponse,
     LedgerSnapshotResponse,
     PolicyMode,
+    ProjectPolicyResponse,
+    ProjectPolicyUpdateRequest,
     ProofReceiptResponse,
     PublicSigningKeyResponse,
+    RetentionSweepRequest,
+    RetentionSweepResponse,
     RevisionSummary,
     SourceCreateRequest,
     SourceExpiryUpdateRequest,
@@ -78,6 +89,7 @@ from app.services.merkle_ledger import (
     get_latest_snapshot_with_genesis,
     sync_missing_ledger_entries,
 )
+from app.services.retention import run_retention_purge
 from app.services.signing import (
     get_public_key_info,
     sign_canonical_object,
@@ -244,7 +256,11 @@ async def list_sources(
     db: AsyncSession = Depends(get_db_session),
     client: AuthenticatedClient = Depends(verify_authenticated_client),
 ) -> list[SourceOut]:
-    stmt = select(VeritasSource).order_by(desc(VeritasSource.is_primary), desc(VeritasSource.created_at))
+    stmt = (
+        select(VeritasSource)
+        .where(VeritasSource.org_id == client.org_id)
+        .order_by(desc(VeritasSource.is_primary), desc(VeritasSource.created_at))
+    )
     if not include_inactive:
         stmt = stmt.where(VeritasSource.is_active.is_(True))
     rows = (await db.execute(stmt)).scalars().all()
@@ -273,6 +289,11 @@ async def upsert_source(
     ).scalar_one_or_none()
 
     if existing:
+        if (existing.org_id or "default_org") != client.org_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Source '{payload.doc_id}' belongs to another organization.",
+            )
         existing.title = payload.title
         existing.text = payload.text
         existing.valid_from = payload.valid_from
@@ -288,6 +309,8 @@ async def upsert_source(
         return _serialize_source(existing)
 
     row = VeritasSource(
+        org_id=client.org_id,
+        project_id=client.project_id,
         doc_id=payload.doc_id,
         title=payload.title,
         text=payload.text,
@@ -317,6 +340,8 @@ async def update_source_expiry(
     ).scalar_one_or_none()
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Source {doc_id} not found")
+    if (row.org_id or "default_org") != client.org_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Access denied to source {doc_id}")
 
     if payload.valid_until is not None and payload.valid_until < row.valid_from:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="valid_until cannot precede valid_from")
@@ -338,8 +363,8 @@ async def cleanup_test_data(
     client: AuthenticatedClient = Depends(verify_authenticated_client),
 ) -> dict[str, Any]:
     """
-    Cleans up synthetic test sources and associated audit logs generated during smoke/workflow/stress tests.
-    Targets doc_ids starting with SMOKE-, WF_TEST-, TEMP-, ADVERSARIAL-, or specified prefix.
+    Cleans up synthetic test sources and associated audit logs generated during smoke/workflow/stress tests
+    scoped cleanly to the authenticated organization.
     """
     from sqlalchemy import or_
 
@@ -348,14 +373,17 @@ async def cleanup_test_data(
         test_prefixes.append(prefix)
 
     conditions = [VeritasSource.doc_id.startswith(p) for p in test_prefixes]
-    source_stmt = select(VeritasSource).where(or_(*conditions))
+    source_stmt = select(VeritasSource).where(
+        VeritasSource.org_id == client.org_id,
+        or_(*conditions),
+    )
     sources_to_delete = (await db.execute(source_stmt)).scalars().all()
     count_sources = len(sources_to_delete)
 
     for s in sources_to_delete:
         await db.delete(s)
 
-    # Clean synthetic test audit records
+    # Clean synthetic test audit records scoped to org
     audit_conditions = [
         VeritasAuditLog.audit_id.startswith("smoke_"),
         VeritasAuditLog.audit_id.startswith("wf_"),
@@ -363,7 +391,10 @@ async def cleanup_test_data(
         VeritasAuditLog.query_text.ilike("%smoke test%"),
         VeritasAuditLog.query_text.ilike("%standing deposit facility%"),
     ]
-    audit_stmt = select(VeritasAuditLog).where(or_(*audit_conditions))
+    audit_stmt = select(VeritasAuditLog).where(
+        VeritasAuditLog.org_id == client.org_id,
+        or_(*audit_conditions),
+    )
     audits_to_delete = (await db.execute(audit_stmt)).scalars().all()
     count_audits = len(audits_to_delete)
 
@@ -390,6 +421,8 @@ async def archive_source(
     ).scalar_one_or_none()
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Source {doc_id} not found")
+    if (row.org_id or "default_org") != client.org_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Access denied to source {doc_id}")
     row.is_active = False
     await db.commit()
 
@@ -424,6 +457,8 @@ async def seed_regulatory_presets(
     for p in presets:
         existing = (await db.execute(select(VeritasSource).where(VeritasSource.doc_id == p["doc_id"]))).scalar_one_or_none()
         if existing:
+            if (existing.org_id or "default_org") != client.org_id:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-organization preset collision")
             existing.title = p["title"]
             existing.text = p["text"]
             existing.valid_from = p["valid_from"]
@@ -432,7 +467,7 @@ async def seed_regulatory_presets(
             existing.is_active = True
             row = existing
         else:
-            row = VeritasSource(**p)
+            row = VeritasSource(org_id=client.org_id, project_id=client.project_id, **p)
             db.add(row)
         await db.commit()
         await db.refresh(row)
@@ -539,6 +574,11 @@ async def upload_pdf_source(
         }
 
         if existing:
+            if (existing.org_id or "default_org") != client.org_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Chunk '{chunk.doc_id}' belongs to another organization.",
+                )
             existing.title = chunk_title
             existing.text = chunk.text
             existing.valid_from = valid_from
@@ -551,6 +591,8 @@ async def upload_pdf_source(
         else:
             db.add(
                 VeritasSource(
+                    org_id=client.org_id,
+                    project_id=client.project_id,
                     doc_id=chunk.doc_id,
                     title=chunk_title,
                     text=chunk.text,
@@ -611,8 +653,11 @@ async def verify_query(
             detail=f"API key '{client.key_prefix}' is restricted to policy profiles: {client.allowed_policies}. Policy '{payload.policy.value}' is not permitted.",
         )
 
-    # 1. Fetch active truth sources from database
-    stmt = select(VeritasSource).where(VeritasSource.is_active.is_(True))
+    # 1. Fetch active truth sources from database strictly scoped to org_id
+    stmt = select(VeritasSource).where(
+        VeritasSource.is_active.is_(True),
+        VeritasSource.org_id == client.org_id,
+    )
     if payload.source_ids:
         stmt = stmt.where(VeritasSource.doc_id.in_(payload.source_ids))
     db_rows = (await db.execute(stmt)).scalars().all()
@@ -693,8 +738,8 @@ async def verify_query(
         failure_reason=resolved_failure_reason,
     )
 
-    # 5. Persist audit log with tamper-evident SHA-256 chain linkage
-    claim_dicts = [c.model_dump() for c in report.claim_audits]
+    # 5. Persist audit log with tamper-evident SHA-256 chain linkage & tenant isolation
+    claim_dicts = [c.model_dump(mode="json") for c in report.claim_audits]
     audit_entry = await prepare_audit_log_entry(
         db,
         audit_id=audit_id,
@@ -710,9 +755,10 @@ async def verify_query(
         claim_audits=claim_dicts,
         warnings=report.warnings,
         created_at=datetime.now(timezone.utc),
+        org_id=client.org_id,
+        project_id=client.project_id,
+        no_content_mode=client.no_content_mode,
     )
-    db.add(audit_entry)
-    await db.commit()
 
     # Phase 2B: Deterministic Code-Assembled Revision + Automatic Re-Verification Pass
     revision: RevisionSummary | None = None
@@ -732,7 +778,7 @@ async def verify_query(
             )
             reverify_ms = int((time.perf_counter() - reverify_start) * 1000)
             reverify_audit_id = f"aud_{hashlib.sha256(f'rev_{audit_id}_{time.time()}'.encode()).hexdigest()[:8]}"
-            reverify_entry = await prepare_audit_log_entry(
+            await prepare_audit_log_entry(
                 db,
                 audit_id=reverify_audit_id,
                 query_text=revision.revised_answer,
@@ -744,12 +790,13 @@ async def verify_query(
                 failover_triggered=getattr(llm_router, "last_failover_occurred", False),
                 latency_ms=reverify_ms,
                 estimated_cost_usd=reverify_report.estimated_cost_usd,
-                claim_audits=[c.model_dump() for c in reverify_report.claim_audits],
+                claim_audits=[c.model_dump(mode="json") for c in reverify_report.claim_audits],
                 warnings=[f"parent_audit_id:{audit_id}", *reverify_report.warnings],
                 created_at=datetime.now(timezone.utc),
+                org_id=client.org_id,
+                project_id=client.project_id,
+                no_content_mode=client.no_content_mode,
             )
-            db.add(reverify_entry)
-            await db.commit()
             revision.reverify_audit_id = reverify_audit_id
             revision.reverify_verdict = reverify_report.verdict
             revision.reverify_decision = reverify_report.verdict.decision_label
@@ -807,7 +854,14 @@ async def verify_query_stream(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"API key '{client.key_prefix}' is restricted to policy profiles: {client.allowed_policies}. Policy '{payload.policy.value}' is not permitted.",
         )
-    db_sources = (await db.execute(select(VeritasSource).where(VeritasSource.is_active == True))).scalars().all()
+    db_sources = (
+        await db.execute(
+            select(VeritasSource).where(
+                VeritasSource.is_active == True,
+                VeritasSource.org_id == client.org_id,
+            )
+        )
+    ).scalars().all()
     query_emb = await generate_embedding(payload.query)
 
     merged_sources: dict[str, SourceDoc] = {}
@@ -890,9 +944,10 @@ async def verify_query_stream(
                 claim_audits=claim_audits_raw,
                 warnings=rep.get("warnings", []),
                 created_at=datetime.now(timezone.utc),
+                org_id=client.org_id,
+                project_id=client.project_id,
+                no_content_mode=client.no_content_mode,
             )
-            db.add(audit_entry)
-            await db.commit()
 
             revision_dict = None
             parent_audit_ref = None
@@ -912,7 +967,7 @@ async def verify_query_stream(
                         include_revision=False,
                     )
                     reverify_audit_id = f"aud_{hashlib.sha256(f'rev_{audit_id}_{time.time()}'.encode()).hexdigest()[:8]}"
-                    reverify_entry = await prepare_audit_log_entry(
+                    await prepare_audit_log_entry(
                         db,
                         audit_id=reverify_audit_id,
                         query_text=rev.revised_answer,
@@ -924,12 +979,13 @@ async def verify_query_stream(
                         failover_triggered=getattr(llm_router, "last_failover_occurred", False),
                         latency_ms=0,
                         estimated_cost_usd=reverify_report.estimated_cost_usd,
-                        claim_audits=[c.model_dump() for c in reverify_report.claim_audits],
+                        claim_audits=[c.model_dump(mode="json") for c in reverify_report.claim_audits],
                         warnings=[f"parent_audit_id:{audit_id}", *reverify_report.warnings],
                         created_at=datetime.now(timezone.utc),
+                        org_id=client.org_id,
+                        project_id=client.project_id,
+                        no_content_mode=client.no_content_mode,
                     )
-                    db.add(reverify_entry)
-                    await db.commit()
                     rev.reverify_audit_id = reverify_audit_id
                     rev.reverify_verdict = reverify_report.verdict
                     rev.reverify_decision = reverify_report.verdict.decision_label
@@ -983,8 +1039,11 @@ async def verify_batch(
                 detail=f"API key '{client.key_prefix}' is restricted to policy profiles: {client.allowed_policies}. Policy '{pol}' is not permitted.",
             )
 
-    # 2. Fetch all active truth sources once for the batch
-    stmt = select(VeritasSource).where(VeritasSource.is_active.is_(True))
+    # 2. Fetch active truth sources strictly scoped to client organization
+    stmt = select(VeritasSource).where(
+        VeritasSource.is_active.is_(True),
+        VeritasSource.org_id == client.org_id,
+    )
     db_rows = (await db.execute(stmt)).scalars().all()
     all_sources: dict[str, SourceDoc] = {
         r.doc_id: SourceDoc(
@@ -1107,8 +1166,8 @@ async def verify_batch(
 
         item_persisted_time = batch_base_time + timedelta(milliseconds=idx * 10)
         verify_res.created_at = item_persisted_time
-        claim_dicts = [c.model_dump() for c in report.claim_audits]
-        audit_entry = await prepare_audit_log_entry(
+        claim_dicts = [c.model_dump(mode="json") for c in report.claim_audits]
+        await prepare_audit_log_entry(
             db,
             audit_id=verify_res.audit_id,
             query_text=item.query,
@@ -1123,9 +1182,10 @@ async def verify_batch(
             claim_audits=claim_dicts,
             warnings=verify_res.warnings,
             created_at=item_persisted_time,
+            org_id=client.org_id,
+            project_id=client.project_id,
+            no_content_mode=client.no_content_mode,
         )
-        db.add(audit_entry)
-        await db.commit()
 
         if verify_res.verdict == Verdict.APPROVE:
             approved_count += 1
@@ -1186,7 +1246,12 @@ async def list_audits(
     db: AsyncSession = Depends(get_db_session),
     client: AuthenticatedClient = Depends(verify_authenticated_client),
 ) -> list[AuditLogListItem]:
-    stmt = select(VeritasAuditLog).order_by(desc(VeritasAuditLog.created_at)).limit(limit)
+    stmt = (
+        select(VeritasAuditLog)
+        .where(VeritasAuditLog.org_id == client.org_id)
+        .order_by(desc(VeritasAuditLog.created_at))
+        .limit(limit)
+    )
     if verdict:
         stmt = stmt.where(VeritasAuditLog.verdict == verdict.upper())
 
@@ -1194,9 +1259,15 @@ async def list_audits(
     return [
         AuditLogListItem(
             audit_id=r.audit_id,
+            org_id=getattr(r, "org_id", None) or "default_org",
+            project_id=getattr(r, "project_id", None) or "default_project",
             query_text=r.query_text,
             verdict=r.verdict,
             answer=r.answer,
+            query_sha256=getattr(r, "query_sha256", None),
+            answer_sha256=getattr(r, "answer_sha256", None),
+            answer_length=getattr(r, "answer_length", None),
+            content_redacted=bool(getattr(r, "content_redacted", False)),
             policy_applied=r.policy_applied,
             primary_model=r.primary_model,
             auditor_model=r.auditor_model,
@@ -1231,6 +1302,50 @@ async def relink_audit_chain_endpoint(
     return await relink_audit_chain(db)
 
 
+@router.get("/audits/{audit_id}", response_model=AuditLogListItem)
+async def get_audit_detail(
+    audit_id: str,
+    db: AsyncSession = Depends(get_db_session),
+    client: AuthenticatedClient = Depends(verify_authenticated_client),
+) -> AuditLogListItem:
+    """Returns a single organization-isolated audit record."""
+    r = (
+        await db.execute(select(VeritasAuditLog).where(VeritasAuditLog.audit_id == audit_id))
+    ).scalar_one_or_none()
+    if not r:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Audit log '{audit_id}' not found",
+        )
+    if (getattr(r, "org_id", None) or "default_org") != client.org_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied to audit log '{audit_id}'.",
+        )
+    return AuditLogListItem(
+        audit_id=r.audit_id,
+        org_id=getattr(r, "org_id", None) or "default_org",
+        project_id=getattr(r, "project_id", None) or "default_project",
+        query_text=r.query_text,
+        verdict=r.verdict,
+        answer=r.answer,
+        query_sha256=getattr(r, "query_sha256", None),
+        answer_sha256=getattr(r, "answer_sha256", None),
+        answer_length=getattr(r, "answer_length", None),
+        content_redacted=bool(getattr(r, "content_redacted", False)),
+        policy_applied=r.policy_applied,
+        primary_model=r.primary_model,
+        auditor_model=r.auditor_model,
+        latency_ms=r.latency_ms,
+        estimated_cost_usd=r.estimated_cost_usd,
+        claim_audits=r.claim_audits or [],
+        warnings=r.warnings or [],
+        created_at=r.created_at,
+        prev_hash=r.prev_hash,
+        record_hash=r.record_hash,
+    )
+
+
 @router.delete("/audits/{audit_id}")
 async def delete_audit_endpoint(
     audit_id: str,
@@ -1242,6 +1357,19 @@ async def delete_audit_endpoint(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Audit ledger is running in immutable mode (LEDGER_IMMUTABLE_MODE=true); ledgered audit records cannot be deleted.",
+        )
+    existing = (
+        await db.execute(select(VeritasAuditLog).where(VeritasAuditLog.audit_id == audit_id))
+    ).scalar_one_or_none()
+    if not existing:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Audit log '{audit_id}' not found",
+        )
+    if (getattr(existing, "org_id", None) or "default_org") != client.org_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied to audit log '{audit_id}'.",
         )
     res = await delete_audit_record(db, audit_id)
     if res is None:
@@ -1317,8 +1445,22 @@ async def get_latest_ledger_snapshot(
 async def get_ledger_inclusion_proof(
     audit_id: str,
     db: AsyncSession = Depends(get_db_session),
+    client: AuthenticatedClient = Depends(verify_authenticated_client),
 ) -> LedgerProofResponse:
     """Returns RFC 9162 Merkle inclusion proof binding audit_id into the signed tree snapshot."""
+    audit = (
+        await db.execute(select(VeritasAuditLog).where(VeritasAuditLog.audit_id == audit_id))
+    ).scalar_one_or_none()
+    if audit is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Ledger entry for audit '{audit_id}' not found",
+        )
+    if (getattr(audit, "org_id", None) or "default_org") != client.org_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied to ledger proof for '{audit_id}'.",
+        )
     proof = await build_ledger_inclusion_proof(db, audit_id)
     if proof is None:
         raise HTTPException(
@@ -1343,6 +1485,11 @@ async def get_audit_proof_receipt(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Audit log '{audit_id}' not found",
         )
+    if (getattr(audit, "org_id", None) or "default_org") != client.org_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied to receipt for audit '{audit_id}'.",
+        )
 
     ledger_entry = (
         await db.execute(select(VeritasLedgerEntry).where(VeritasLedgerEntry.audit_id == audit_id))
@@ -1366,6 +1513,9 @@ async def get_audit_proof_receipt(
         record_hash=audit.record_hash,
         seq_index=ledger_entry.seq_index if ledger_entry else None,
         leaf_hash=ledger_entry.leaf_hash if ledger_entry else None,
+        query_sha256=getattr(audit, "query_sha256", None),
+        answer_sha256=getattr(audit, "answer_sha256", None),
+        answer_length=getattr(audit, "answer_length", None),
     )
     return ProofReceiptResponse(**receipt)
 
@@ -1387,6 +1537,11 @@ async def get_audit_certificate(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Audit log '{audit_id}' not found",
+        )
+    if (getattr(audit, "org_id", None) or "default_org") != client.org_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied to certificate for audit '{audit_id}'.",
         )
 
     chain_res = await verify_audit_chain_integrity(db)
@@ -1414,6 +1569,9 @@ async def get_audit_certificate(
         record_hash=audit.record_hash,
         seq_index=ledger_entry.seq_index if ledger_entry else None,
         leaf_hash=ledger_entry.leaf_hash if ledger_entry else None,
+        query_sha256=getattr(audit, "query_sha256", None),
+        answer_sha256=getattr(audit, "answer_sha256", None),
+        answer_length=getattr(audit, "answer_length", None),
     )
 
     cert_data = build_certificate_data(
@@ -1451,6 +1609,8 @@ async def review_escalated_audit(
     ).scalar_one_or_none()
     if not audit:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Audit {audit_id} not found")
+    if (getattr(audit, "org_id", None) or "default_org") != client.org_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Access denied to audit {audit_id}")
 
     decision = payload.decision.upper().strip()
     if decision not in ["APPROVE", "REJECT"]:
@@ -1491,14 +1651,19 @@ async def create_app_key(
     db: AsyncSession = Depends(get_db_session),
     client: AuthenticatedClient = Depends(verify_authenticated_client),
 ) -> AppKeyCreatedResponse:
-    """Creates a per-app API key. Raw key is returned once and never stored in plaintext."""
+    """Creates a per-app API key scoped to an org/project. Raw key is returned once and never stored."""
     raw_key, key_prefix, sha256_hash = generate_app_key(
         app_name=payload.app_name, rate_limit=payload.rate_limit_per_minute
     )
 
+    target_org = payload.org_id.strip() if (client.is_admin and payload.org_id) else client.org_id
+    target_project = payload.project_id.strip() if (client.is_admin and payload.project_id) else client.project_id
+
     policies = [p.value for p in payload.allowed_policies] if payload.allowed_policies else ["standard", "balanced", "strict"]
     record = VeritasAppKey(
         app_name=payload.app_name.strip(),
+        org_id=target_org,
+        project_id=target_project,
         key_prefix=key_prefix,
         sha256_hash=sha256_hash,
         rate_limit_per_minute=payload.rate_limit_per_minute,
@@ -1512,6 +1677,8 @@ async def create_app_key(
     return AppKeyCreatedResponse(
         id=record.id,
         app_name=record.app_name,
+        org_id=record.org_id,
+        project_id=record.project_id,
         key_prefix=record.key_prefix,
         rate_limit_per_minute=record.rate_limit_per_minute,
         allowed_policies=record.allowed_policies,
@@ -1529,11 +1696,15 @@ async def list_app_keys(
 ) -> list[AppKeyOut]:
     """Lists registered per-app API keys (hashes and raw keys are excluded)."""
     stmt = select(VeritasAppKey).order_by(desc(VeritasAppKey.created_at))
+    if not client.is_admin:
+        stmt = stmt.where(VeritasAppKey.org_id == client.org_id)
     records = (await db.execute(stmt)).scalars().all()
     return [
         AppKeyOut(
             id=r.id,
             app_name=r.app_name,
+            org_id=getattr(r, "org_id", None) or "default_org",
+            project_id=getattr(r, "project_id", None) or "default_project",
             key_prefix=r.key_prefix,
             rate_limit_per_minute=r.rate_limit_per_minute,
             is_active=r.is_active,
@@ -1560,8 +1731,100 @@ async def revoke_app_key(
     ).scalar_one_or_none()
     if not record:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"App key {key_id} not found")
+    if not client.is_admin and (getattr(record, "org_id", None) or "default_org") != client.org_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to app key")
     record.is_active = False
     await db.commit()
+
+
+# =====================================================================
+# PROJECT GOVERNANCE POLICY & RETENTION ENDPOINTS (PHASE 5B)
+# =====================================================================
+
+@router.get("/projects/policy", response_model=ProjectPolicyResponse)
+async def get_project_policy(
+    db: AsyncSession = Depends(get_db_session),
+    client: AuthenticatedClient = Depends(verify_authenticated_client),
+) -> ProjectPolicyResponse:
+    """Returns active no-content & retention policy for authenticated tenant/project."""
+    row = (
+        await db.execute(
+            select(VeritasProjectPolicy).where(
+                VeritasProjectPolicy.org_id == client.org_id,
+                VeritasProjectPolicy.project_id == client.project_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        return ProjectPolicyResponse(
+            org_id=client.org_id,
+            project_id=client.project_id,
+            no_content_mode=False,
+            retention_days=get_settings().DEFAULT_RETENTION_DAYS,
+            updated_at=utcnow(),
+        )
+    return ProjectPolicyResponse(
+        org_id=row.org_id,
+        project_id=row.project_id,
+        no_content_mode=row.no_content_mode,
+        retention_days=row.retention_days,
+        updated_at=row.updated_at,
+    )
+
+
+@router.put("/projects/policy", response_model=ProjectPolicyResponse)
+async def upsert_project_policy(
+    payload: ProjectPolicyUpdateRequest,
+    db: AsyncSession = Depends(get_db_session),
+    client: AuthenticatedClient = Depends(verify_authenticated_client),
+) -> ProjectPolicyResponse:
+    """Configures per-project no_content_mode and retention_days for the caller's project."""
+    row = (
+        await db.execute(
+            select(VeritasProjectPolicy).where(
+                VeritasProjectPolicy.org_id == client.org_id,
+                VeritasProjectPolicy.project_id == client.project_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        row = VeritasProjectPolicy(
+            org_id=client.org_id,
+            project_id=client.project_id,
+            no_content_mode=payload.no_content_mode,
+            retention_days=payload.retention_days,
+        )
+        db.add(row)
+    else:
+        row.no_content_mode = payload.no_content_mode
+        row.retention_days = payload.retention_days
+        row.updated_at = utcnow()
+    await db.commit()
+    await db.refresh(row)
+    return ProjectPolicyResponse(
+        org_id=row.org_id,
+        project_id=row.project_id,
+        no_content_mode=row.no_content_mode,
+        retention_days=row.retention_days,
+        updated_at=row.updated_at,
+    )
+
+
+@router.post("/admin/retention-sweep", response_model=RetentionSweepResponse)
+async def trigger_retention_sweep(
+    payload: RetentionSweepRequest | None = None,
+    db: AsyncSession = Depends(get_db_session),
+    client: AuthenticatedClient = Depends(verify_authenticated_client),
+) -> RetentionSweepResponse:
+    """Runs retention purge scrubbing expired plaintext prompts/answers while preserving SHA-256 digests and ledger."""
+    target_org = payload.org_id if (client.is_admin and payload and payload.org_id) else client.org_id
+    days_override = payload.retention_days_override if payload else None
+    result = await run_retention_purge(
+        db=db,
+        org_id=None if (client.is_admin and not (payload and payload.org_id)) else target_org,
+        retention_days_override=days_override,
+    )
+    return RetentionSweepResponse(**result)
 
 
 # =====================================================================
@@ -1575,9 +1838,18 @@ async def run_benchmark_battery(
     llm_router: VeritasRouter = Depends(get_veritas_router),
     client: AuthenticatedClient = Depends(verify_authenticated_client),
 ) -> BenchmarkSuiteReport:
-    """Executes the standardized 5-point forensic verification benchmark battery plus any custom cases."""
+    """Executes the standardized or human-labelled forensic verification benchmark scoped to tenant."""
     custom = payload.custom_cases if payload else None
-    return await execute_forensic_benchmark(db=db, llm_router=llm_router, custom_cases=custom)
+    labelled = payload.labelled_items if payload else None
+    return await execute_forensic_benchmark(
+        db=db,
+        llm_router=llm_router,
+        custom_cases=custom,
+        labelled_items=labelled,
+        org_id=client.org_id,
+        project_id=client.project_id,
+        no_content_mode=client.no_content_mode,
+    )
 
 
 @router.post("/benchmark/seed-corpus", response_model=list[SourceOut])
@@ -1643,6 +1915,11 @@ async def seed_benchmark_corpus_endpoint(
     for s in benchmark_sources:
         existing = (await db.execute(select(VeritasSource).where(VeritasSource.doc_id == s["doc_id"]))).scalar_one_or_none()
         if existing:
+            if (existing.org_id or "default_org") != client.org_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Benchmark source '{s['doc_id']}' belongs to another organization.",
+                )
             existing.title = s["title"]
             existing.text = s["text"]
             existing.valid_from = s["valid_from"]
@@ -1652,7 +1929,7 @@ async def seed_benchmark_corpus_endpoint(
             existing.authority_tier = s["authority_tier"]
             row = existing
         else:
-            row = VeritasSource(**s)
+            row = VeritasSource(org_id=client.org_id, project_id=client.project_id, **s)
             db.add(row)
         await db.commit()
         await db.refresh(row)

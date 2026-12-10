@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
+from typing import Any
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import delete, select, text
@@ -44,6 +45,53 @@ async def verify_and_relink_audit_ledger() -> None:
         await sync_missing_ledger_entries(db)
 
 
+async def ensure_schema_columns(conn: Any, dialect_name: str) -> None:
+    """Applies idempotent additive column migrations across SQLite and PostgreSQL."""
+    migrations: dict[str, list[tuple[str, str]]] = {
+        "veritas_sources": [
+            ("org_id", "VARCHAR(64) NOT NULL DEFAULT 'default_org'"),
+            ("project_id", "VARCHAR(64) NOT NULL DEFAULT 'default_project'"),
+            ("embedding", "JSON"),
+            ("authority_tier", "VARCHAR(32) NOT NULL DEFAULT 'regulatory'"),
+        ],
+        "veritas_app_keys": [
+            ("org_id", "VARCHAR(64) NOT NULL DEFAULT 'default_org'"),
+            ("project_id", "VARCHAR(64) NOT NULL DEFAULT 'default_project'"),
+            ("allowed_policies", "JSON DEFAULT '[\"standard\",\"balanced\",\"strict\"]'"),
+        ],
+        "veritas_audit_logs": [
+            ("org_id", "VARCHAR(64) NOT NULL DEFAULT 'default_org'"),
+            ("project_id", "VARCHAR(64) NOT NULL DEFAULT 'default_project'"),
+            ("query_sha256", "VARCHAR(64)"),
+            ("answer_sha256", "VARCHAR(64)"),
+            ("answer_length", "INTEGER"),
+            ("content_redacted", "BOOLEAN NOT NULL DEFAULT 0" if dialect_name == "sqlite" else "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("prev_hash", "VARCHAR(64)"),
+            ("record_hash", "VARCHAR(64)"),
+        ],
+        "veritas_ledger_entries": [
+            ("org_id", "VARCHAR(64) NOT NULL DEFAULT 'default_org'"),
+            ("project_id", "VARCHAR(64) NOT NULL DEFAULT 'default_project'"),
+        ],
+    }
+
+    if dialect_name == "sqlite":
+        for table, cols_spec in migrations.items():
+            res = await conn.execute(text(f"PRAGMA table_info({table});"))
+            existing = {row[1] for row in res.fetchall()}
+            if not existing:
+                continue
+            for col_name, col_sql in cols_spec:
+                if col_name not in existing:
+                    await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_sql};"))
+    elif dialect_name == "postgresql":
+        for table, cols_spec in migrations.items():
+            for col_name, col_sql in cols_spec:
+                await conn.execute(
+                    text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col_name} {col_sql};")
+                )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup: ensure tables exist
@@ -58,30 +106,19 @@ async def lifespan(app: FastAPI):
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-
-        # Handle SQLite column migrations if database already existed
-        if engine.dialect.name == "sqlite":
-            result = await conn.execute(text("PRAGMA table_info(veritas_sources);"))
-            cols = [row[1] for row in result.fetchall()]
-            if "embedding" not in cols and "doc_id" in cols:
-                await conn.execute(text("ALTER TABLE veritas_sources ADD COLUMN embedding JSON;"))
-            if "authority_tier" not in cols and "doc_id" in cols:
-                await conn.execute(text("ALTER TABLE veritas_sources ADD COLUMN authority_tier VARCHAR(32) DEFAULT 'regulatory';"))
-
-            res_keys = await conn.execute(text("PRAGMA table_info(veritas_app_keys);"))
-            cols_keys = [row[1] for row in res_keys.fetchall()]
-            if "allowed_policies" not in cols_keys and "id" in cols_keys:
-                await conn.execute(text("ALTER TABLE veritas_app_keys ADD COLUMN allowed_policies JSON DEFAULT '[\"standard\",\"balanced\",\"strict\"]';"))
-
-            res_audits = await conn.execute(text("PRAGMA table_info(veritas_audit_logs);"))
-            cols_audits = [row[1] for row in res_audits.fetchall()]
-            if "prev_hash" not in cols_audits and "audit_id" in cols_audits:
-                await conn.execute(text("ALTER TABLE veritas_audit_logs ADD COLUMN prev_hash VARCHAR(64);"))
-            if "record_hash" not in cols_audits and "audit_id" in cols_audits:
-                await conn.execute(text("ALTER TABLE veritas_audit_logs ADD COLUMN record_hash VARCHAR(64);"))
+        await ensure_schema_columns(conn, engine.dialect.name)
 
     logger.info("Database schema validated.")
     await verify_and_relink_audit_ledger()
+
+    if get_settings().ENABLE_STARTUP_RETENTION_SWEEP:
+        try:
+            from app.services.retention import run_retention_purge
+
+            async with AsyncSessionFactory() as ret_db:
+                await run_retention_purge(ret_db)
+        except Exception as ret_err:
+            logger.warning("Startup retention sweep non-fatal: %s", ret_err)
     # Initialize pooled HTTP client for zero-stall LLM gateway communication
     app.state.http_client = get_shared_http_client()
     yield

@@ -246,9 +246,15 @@ class VerifyApiResponse(BaseModel):
 
 class AuditLogListItem(BaseModel):
     audit_id: str
-    query_text: str
+    org_id: str = "default_org"
+    project_id: str = "default_project"
+    query_text: str | None = None
     verdict: str
-    answer: str
+    answer: str | None = None
+    query_sha256: str | None = None
+    answer_sha256: str | None = None
+    answer_length: int | None = None
+    content_redacted: bool = False
     policy_applied: str
     primary_model: str
     auditor_model: str | None
@@ -417,6 +423,8 @@ class LedgerProofResponse(BaseModel):
 class AppKeyCreateRequest(BaseModel):
     app_name: str = Field(..., min_length=2, max_length=64)
     rate_limit_per_minute: int = Field(default=60, ge=1, le=10000)
+    org_id: str | None = Field(default=None, min_length=2, max_length=64)
+    project_id: str | None = Field(default=None, min_length=2, max_length=64)
     allowed_policies: list[PolicyMode] = Field(
         default_factory=lambda: [PolicyMode.STANDARD, PolicyMode.BALANCED, PolicyMode.STRICT]
     )
@@ -425,12 +433,39 @@ class AppKeyCreateRequest(BaseModel):
 class AppKeyOut(BaseModel):
     id: str
     app_name: str
+    org_id: str = "default_org"
+    project_id: str = "default_project"
     key_prefix: str
     rate_limit_per_minute: int
     allowed_policies: list[str] = Field(default_factory=lambda: ["standard", "balanced", "strict"])
     is_active: bool
     created_at: datetime
     last_used_at: datetime | None = None
+
+
+class ProjectPolicyUpdateRequest(BaseModel):
+    no_content_mode: bool = False
+    retention_days: int | None = Field(default=None, ge=0, le=3650)
+
+
+class ProjectPolicyResponse(BaseModel):
+    org_id: str
+    project_id: str
+    no_content_mode: bool
+    retention_days: int | None = None
+    updated_at: datetime
+
+
+class RetentionSweepRequest(BaseModel):
+    org_id: str | None = None
+    retention_days_override: int | None = Field(default=None, ge=0, le=3650)
+
+
+class RetentionSweepResponse(BaseModel):
+    status: str = "ok"
+    scrubbed_rows: int
+    policies_checked: int
+    details: str
 
 
 class AppKeyCreatedResponse(AppKeyOut):

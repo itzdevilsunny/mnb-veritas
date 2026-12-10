@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.database import get_db_session
-from app.models.db import VeritasAppKey
+from app.models.db import VeritasAppKey, VeritasProjectPolicy
 
 try:
     import redis.asyncio as aioredis
@@ -46,6 +46,9 @@ class AuthenticatedClient:
     key_hash: str
     rate_limit_per_minute: int
     is_admin: bool = False
+    org_id: str = "default_org"
+    project_id: str = "default_project"
+    no_content_mode: bool = False
     allowed_policies: list[str] = field(default_factory=lambda: ["standard", "balanced", "strict"])
 
 
@@ -190,6 +193,8 @@ async def verify_authenticated_client(
                 key_hash=app_record.sha256_hash,
                 rate_limit_per_minute=app_record.rate_limit_per_minute,
                 is_admin=False,
+                org_id=getattr(app_record, "org_id", None) or "default_org",
+                project_id=getattr(app_record, "project_id", None) or "default_project",
                 allowed_policies=app_record.allowed_policies or ["standard", "balanced", "strict"],
             )
 
@@ -198,6 +203,18 @@ async def verify_authenticated_client(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or revoked Veritas API key",
         )
+
+    # Resolve project privacy / no-content policy strictly from authenticated tenant
+    policy_row = (
+        await db.execute(
+            select(VeritasProjectPolicy).where(
+                VeritasProjectPolicy.org_id == client.org_id,
+                VeritasProjectPolicy.project_id == client.project_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if policy_row is not None:
+        client.no_content_mode = bool(policy_row.no_content_mode)
 
     # Rate Limiting Check
     allowed, count, retry_after = await rate_limiter.check_rate_limit(

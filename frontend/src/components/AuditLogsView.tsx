@@ -495,7 +495,7 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
 
                         <td className="px-4 py-3 align-top max-w-md">
                           <div className="text-[13px] font-medium text-[#0F172A] line-clamp-2">
-                            {item.query_text}
+                            {item.query_text ?? "[REDACTED · NO-CONTENT DIGEST PRESERVED]"}
                           </div>
                           <div className="font-mono text-[11px] text-[#64748B] mt-1 flex flex-wrap items-center gap-1.5">
                             <span
@@ -561,7 +561,7 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
                               onClick={() =>
                                 setReceiptAuditTarget({
                                   auditId: item.audit_id,
-                                  answer: item.answer,
+                                  answer: item.answer ?? "",
                                 })
                               }
                               className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#F0F9FF] border border-[#BAE6FD] text-[11px] font-semibold text-[#0369A1] hover:bg-[#E0F2FE]"
@@ -626,7 +626,7 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
                                 VERIFIED SYNTHESIS ANSWER
                               </span>
                               <div className="rounded border border-[#E2E8F0] bg-white p-3 text-[13px] text-[#0F172A] leading-relaxed whitespace-pre-wrap">
-                                {item.answer}
+                                {item.answer ?? "[REDACTED · VERIFIED ANSWER SHA-256 PRESERVED]"}
                               </div>
                             </div>
 

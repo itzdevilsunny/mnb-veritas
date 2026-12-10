@@ -136,6 +136,7 @@ async def append_ledger_entry_for_audit(
     audit: VeritasAuditLog,
     *,
     org_id: str | None = None,
+    project_id: str | None = None,
 ) -> tuple[VeritasLedgerEntry, VeritasLedgerSnapshot]:
     """
     Appends an audit record to the immutable RFC 9162 Merkle ledger and issues a new
@@ -177,14 +178,21 @@ async def append_ledger_entry_for_audit(
         claim_audits=audit.claim_audits or [],
         record_hash=audit.record_hash,
         seq_index=seq_index,
+        query_sha256=getattr(audit, "query_sha256", None),
+        answer_sha256=getattr(audit, "answer_sha256", None),
+        answer_length=getattr(audit, "answer_length", None),
     )
     leaf_bytes = canonical_json_bytes(core)
     receipt_sha256 = compute_receipt_sha256(core)
     leaf_hash_hex = rfc9162_leaf_hash(leaf_bytes).hex()
 
+    resolved_org = org_id or getattr(audit, "org_id", None) or "default_org"
+    resolved_proj = project_id or getattr(audit, "project_id", None) or "default_project"
+
     if existing_entry is None:
         entry = VeritasLedgerEntry(
-            org_id=org_id,
+            org_id=resolved_org,
+            project_id=resolved_proj,
             audit_id=audit.audit_id,
             seq_index=seq_index,
             leaf_hash=leaf_hash_hex,

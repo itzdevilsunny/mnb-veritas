@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db import VeritasAuditLog, VeritasLedgerEntry, VeritasLedgerSnapshot, utcnow
 from app.services.merkle_ledger import append_ledger_entry_for_audit
+from app.services.retention import redact_claim_audits_preserve_digests
 
 logger = logging.getLogger("veritas.audit_chain")
 
@@ -124,6 +125,9 @@ async def write_audit_log(
     claim_audits: list[dict[str, Any]],
     warnings: list[str],
     created_at: datetime | None = None,
+    org_id: str = "default_org",
+    project_id: str = "default_project",
+    no_content_mode: bool = False,
 ) -> VeritasAuditLog:
     """
     Persists an audit log entry with strict concurrency serialization.
@@ -172,18 +176,44 @@ async def write_audit_log(
             claim_audits=claim_audits,
         )
 
+        query_sha256 = hashlib.sha256((query_text or "").encode("utf-8")).hexdigest()
+        answer_sha256 = hashlib.sha256((answer or "").encode("utf-8")).hexdigest()
+        answer_length = len(answer or "")
+
+        # Stamp claim_text_sha256 deterministically before optional no-content redaction
+        stamped_claims: list[dict[str, Any]] = []
+        for c in claim_audits or []:
+            c_copy = dict(c)
+            if not c_copy.get("claim_text_sha256"):
+                c_copy["claim_text_sha256"] = hashlib.sha256(
+                    str(c_copy.get("claim_text") or "").encode("utf-8")
+                ).hexdigest()
+            stamped_claims.append(c_copy)
+
+        stored_claims = (
+            redact_claim_audits_preserve_digests(stamped_claims)
+            if no_content_mode
+            else stamped_claims
+        )
+
         entry = VeritasAuditLog(
             audit_id=audit_id,
-            query_text=query_text,
+            org_id=org_id,
+            project_id=project_id,
+            query_text=None if no_content_mode else query_text,
             verdict=verdict,
-            answer=answer,
+            answer=None if no_content_mode else answer,
+            query_sha256=query_sha256,
+            answer_sha256=answer_sha256,
+            answer_length=answer_length,
+            content_redacted=bool(no_content_mode),
             policy_applied=policy_applied,
             primary_model=primary_model,
             auditor_model=auditor_model,
             failover_triggered=failover_triggered,
             latency_ms=latency_ms,
             estimated_cost_usd=estimated_cost_usd,
-            claim_audits=claim_audits,
+            claim_audits=stored_claims,
             warnings=warnings,
             created_at=now,
             prev_hash=prev_hash,
@@ -191,7 +221,7 @@ async def write_audit_log(
         )
         db.add(entry)
         await db.flush()
-        await append_ledger_entry_for_audit(db, entry)
+        await append_ledger_entry_for_audit(db, entry, org_id=org_id, project_id=project_id)
         await db.commit()
         await db.refresh(entry)
         return entry
@@ -212,6 +242,9 @@ async def prepare_audit_log_entry(
     claim_audits: list[dict[str, Any]],
     warnings: list[str],
     created_at: datetime | None = None,
+    org_id: str = "default_org",
+    project_id: str = "default_project",
+    no_content_mode: bool = False,
 ) -> VeritasAuditLog:
     """
     Constructs a VeritasAuditLog instance with cryptographically chained prev_hash and record_hash.
@@ -231,6 +264,9 @@ async def prepare_audit_log_entry(
         claim_audits=claim_audits,
         warnings=warnings,
         created_at=created_at,
+        org_id=org_id,
+        project_id=project_id,
+        no_content_mode=no_content_mode,
     )
 
 

@@ -692,6 +692,43 @@ export default function BenchmarkRunner() {
             </div>
           </div>
 
+          {/* Phase 6B: Calibrated False Approval Rate & 95% Wilson CI Release Gate */}
+          <div
+            className={`rounded-md border px-4 py-3 flex flex-wrap items-center justify-between gap-3 font-mono text-xs ${
+              report.release_gate_passed
+                ? "bg-[#ECFDF5] border-[#047857]/25 text-[#065F46]"
+                : "bg-[#F8FAFC] border-[#E2E8F0] text-[#334155]"
+            }`}
+          >
+            <div className="space-y-0.5">
+              <div className="text-[11px] font-bold uppercase tracking-wider">
+                RELEASE GATE (&le;2% FALSE APPROVAL UPPER BOUND · 95% WILSON CI)
+              </div>
+              <div className="text-xs">
+                False Approvals:{" "}
+                <strong className="tabular-nums">
+                  {report.false_approvals_count ?? 0}/{report.negative_cases_count ?? 0}
+                </strong>{" "}
+                ({(((report.false_approval_rate ?? 0) * 100)).toFixed(2)}%) &middot; 95% Wilson CI: [
+                {(((report.wilson_95_ci_low ?? 0) * 100)).toFixed(2)}%,{" "}
+                {(((report.wilson_95_ci_high ?? 0) * 100)).toFixed(2)}%]
+              </div>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-sm text-[11px] font-bold uppercase tracking-wider ${
+                report.release_gate_passed
+                  ? "bg-[#047857] text-white"
+                  : "bg-[#FFFBEB] border border-[#F59E0B]/30 text-[#92400E]"
+              }`}
+            >
+              {report.release_gate_passed
+                ? "GATE PASSED (<= 2.0%)"
+                : (report.negative_cases_count ?? 0) === 0
+                ? "NO LABELLED NEGATIVES"
+                : "SAMPLE SIZE / CI ABOVE 2.0%"}
+            </span>
+          </div>
+
           {/* Interactive Benchmark Results Table */}
           <section className="bg-white border border-[#E2E8F0] rounded-md overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-[#F1F5F9] border-b border-[#E2E8F0]">
