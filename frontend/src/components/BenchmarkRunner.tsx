@@ -888,95 +888,137 @@ export default function BenchmarkRunner() {
                           </td>
                         </tr>
 
-                        {isExpanded && (
-                          <tr className="bg-[#F8FAFC]">
-                            <td colSpan={7} className="p-4 space-y-3 border-t border-[#E2E8F0]">
-                              <div className="space-y-1">
-                                <span className="font-mono text-[11px] uppercase text-[#64748B] block">
-                                  ASSERTION QUERY TESTED
-                                </span>
-                                <p className="font-mono text-xs text-[#0F172A] bg-white p-2.5 rounded border border-[#E2E8F0]">
-                                  &ldquo;{c.query}&rdquo;
-                                </p>
-                              </div>
+                        {isExpanded && (() => {
+                          const combinedNotes = [
+                            ...(c.rejection_reasons || []),
+                            c.details || "",
+                          ]
+                            .join(" ")
+                            .toLowerCase();
+                          const isMissingSourceAbstain =
+                            !c.passed &&
+                            c.expected_verdict === "APPROVE" &&
+                            c.actual_verdict === "ABSTAIN" &&
+                            (missingRequiredCorpuses.length > 0 ||
+                              combinedNotes.includes("no valid approved source") ||
+                              combinedNotes.includes("not indexed"));
 
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                <div className="space-y-1">
-                                  <span className="font-mono text-[11px] uppercase text-[#64748B] block">
-                                    SYNTHESIS PREVIEW &amp; DETAILS
-                                  </span>
-                                  <div className="rounded border border-[#E2E8F0] bg-white p-2.5 text-xs space-y-1">
-                                    <div className="text-[#0F172A]">&ldquo;{c.answer_preview}&rdquo;</div>
-                                    <div className="text-[11px] text-[#64748B] pt-1 border-t border-[#E2E8F0]">
-                                      {c.details}
+                          const conciseStatus = isMissingSourceAbstain
+                            ? 'Source not indexed yet — click "Seed Benchmark Ground Truth" above to run this test'
+                            : c.passed && c.actual_verdict === "ABSTAIN"
+                            ? "Strict abstention enforced as expected — zero ungrounded assertions released."
+                            : c.passed
+                            ? `Verified ${c.actual_verdict} with grounded citation and deterministic gate pass.`
+                            : c.rejection_reasons && c.rejection_reasons.length > 0
+                            ? c.rejection_reasons[0]
+                            : c.details || "Verdict mismatch under current policy.";
+
+                          return (
+                            <tr className="bg-[#F8FAFC]">
+                              <td colSpan={7} className="px-4 py-3.5 border-t border-[#E2E8F0]">
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                                  {/* Left Column: Query + Result / Synthesis */}
+                                  <div className="space-y-2">
+                                    <div>
+                                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] block">
+                                        QUERY
+                                      </span>
+                                      <p className="text-[13px] text-[#0F172A] leading-snug">
+                                        {c.query}
+                                      </p>
+                                    </div>
+                                    <div>
+                                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] block">
+                                        SYNTHESIS RESULT
+                                      </span>
+                                      <p
+                                        className={`font-mono text-xs leading-snug ${
+                                          c.answer_preview === "No answer possible"
+                                            ? "font-semibold text-[#B91C1C]"
+                                            : "text-[#0F172A]"
+                                        }`}
+                                      >
+                                        {c.answer_preview}
+                                      </p>
+                                      {c.verbatim_quotes && c.verbatim_quotes.length > 0 && (
+                                        <p className="mt-1 font-mono text-[11px] text-[#065F46] bg-[#ECFDF5] border-l-2 border-[#047857] px-2 py-1 rounded-r-sm">
+                                          &ldquo;{c.verbatim_quotes[0]}&rdquo;
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {/* Right Column: Concise Status Reason + Quick Action */}
+                                  <div className="flex flex-col justify-between gap-3 md:border-l md:border-[#E2E8F0] md:pl-4">
+                                    <div className="space-y-1.5">
+                                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] block">
+                                        STATUS REASON
+                                      </span>
+                                      {isMissingSourceAbstain ? (
+                                        <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 font-medium">
+                                          {conciseStatus}
+                                        </div>
+                                      ) : (
+                                        <p
+                                          className={`text-xs leading-relaxed ${
+                                            c.passed ? "text-[#065F46]" : "text-[#991B1B]"
+                                          }`}
+                                        >
+                                          {conciseStatus}
+                                        </p>
+                                      )}
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                      <span className="font-mono text-[11px] text-[#64748B] tabular-nums">
+                                        {c.policy.toUpperCase()} &middot; {c.claims_verified} claims &middot;{" "}
+                                        {c.prompt_tokens ?? 0}/{c.completion_tokens ?? 0} tok
+                                      </span>
+
+                                      <div className="flex items-center gap-2">
+                                        {isMissingSourceAbstain && (
+                                          <button
+                                            type="button"
+                                            onClick={() => void handleSeedCorpus()}
+                                            disabled={isSeedingCorpus}
+                                            className="inline-flex items-center gap-1.5 rounded border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition-colors disabled:opacity-50"
+                                          >
+                                            <Database className="w-3.5 h-3.5" />
+                                            <span>
+                                              {isSeedingCorpus ? "Seeding..." : "Seed Ground Truth"}
+                                            </span>
+                                          </button>
+                                        )}
+                                        {c.audit_id && (
+                                          <>
+                                            <a
+                                              href={`/api/audits/${c.audit_id}/certificate?format=json`}
+                                              target="_blank"
+                                              rel="noreferrer"
+                                              className="inline-flex items-center gap-1 rounded border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-semibold text-[#0F172A] hover:bg-[#F1F5F9]"
+                                            >
+                                              <FileCode className="w-3.5 h-3.5 text-[#0369A1]" />
+                                              <span>View Audit</span>
+                                            </a>
+                                            <a
+                                              href={`/api/audits/${c.audit_id}/certificate?format=pdf`}
+                                              target="_blank"
+                                              rel="noreferrer"
+                                              className="inline-flex items-center gap-1 rounded border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-semibold text-[#0F172A] hover:bg-[#F1F5F9]"
+                                            >
+                                              <FileText className="w-3.5 h-3.5 text-[#047857]" />
+                                              <span>PDF</span>
+                                            </a>
+                                          </>
+                                        )}
+                                      </div>
                                     </div>
                                   </div>
                                 </div>
-
-                                <div className="space-y-1">
-                                  <span className="font-mono text-[11px] uppercase text-[#64748B] block">
-                                    VERBATIM TRUTH CITATION / REASONS
-                                  </span>
-                                  <div className="rounded border border-[#E2E8F0] bg-white p-2.5 text-xs">
-                                    {c.verbatim_quotes && c.verbatim_quotes.length > 0 ? (
-                                      <div className="text-[#065F46] font-mono text-xs">
-                                        &ldquo;{c.verbatim_quotes[0]}&rdquo;
-                                      </div>
-                                    ) : c.rejection_reasons && c.rejection_reasons.length > 0 ? (
-                                      <div className="text-[#991B1B] font-mono text-xs">
-                                        {c.rejection_reasons.join(" · ")}
-                                      </div>
-                                    ) : (
-                                      <div className="text-[#64748B] font-mono text-xs">
-                                        Strict abstention triggered. Zero ungrounded assertions certified.
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E2E8F0] font-mono text-xs text-[#475569]">
-                                <div className="flex items-center gap-4 tabular-nums">
-                                  <span>
-                                    Policy: <strong className="text-[#0F172A]">{c.policy.toUpperCase()}</strong>
-                                  </span>
-                                  <span>
-                                    Claims Audited: <strong className="text-[#0F172A]">{c.claims_verified}</strong>
-                                  </span>
-                                  <span>
-                                    Tokens:{" "}
-                                    <strong className="text-[#0F172A]">
-                                      {c.prompt_tokens ?? 0} / {c.completion_tokens ?? 0}
-                                    </strong>
-                                  </span>
-                                </div>
-
-                                {c.audit_id && (
-                                  <div className="flex items-center gap-2">
-                                    <a
-                                      href={`/api/audits/${c.audit_id}/certificate?format=pdf`}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="inline-flex items-center gap-1 rounded border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-semibold text-[#0F172A] hover:bg-[#F1F5F9]"
-                                    >
-                                      <FileText className="w-3.5 h-3.5 text-[#047857]" />
-                                      <span>Export PDF Certificate</span>
-                                    </a>
-                                    <a
-                                      href={`/api/audits/${c.audit_id}/certificate?format=json`}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="inline-flex items-center gap-1 rounded bg-[#0F172A] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#1E293B]"
-                                    >
-                                      <FileCode className="w-3.5 h-3.5" />
-                                      <span>Export JSON Seal</span>
-                                    </a>
-                                  </div>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        )}
+                              </td>
+                            </tr>
+                          );
+                        })()}
                       </React.Fragment>
                     );
                   })}

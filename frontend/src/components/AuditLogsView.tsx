@@ -558,7 +558,7 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
                                   disabled={deletingId === item.audit_id}
                                   className="px-2 py-1 rounded bg-[#B91C1C] text-white text-[11px] font-semibold hover:bg-[#991B1B] transition-colors disabled:opacity-50"
                                 >
-                                  {deletingId === item.audit_id ? "Deleting..." : "Confirm"}
+                                  {deletingId === item.audit_id ? "Deleting..." : "Confirm Delete"}
                                 </button>
                                 <button
                                   type="button"
