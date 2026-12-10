@@ -17,6 +17,7 @@ from app.services.audit_chain import (
     relink_audit_chain,
     verify_audit_chain_integrity,
 )
+from app.services.merkle_ledger import sync_missing_ledger_entries
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("veritas.main")
@@ -38,6 +39,9 @@ async def verify_and_relink_audit_ledger() -> None:
             logger.info("Audit chain relinked successfully: %s", relink_res.get("details"))
         else:
             logger.info("Audit chain verified on startup: %d records sealed.", chain_status.get("checked_count", 0))
+
+        # Ensure all audit records are anchored into the RFC 9162 Merkle ledger
+        await sync_missing_ledger_entries(db)
 
 
 @asynccontextmanager

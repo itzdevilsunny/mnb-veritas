@@ -340,7 +340,76 @@ class ComplianceCertificateResponse(BaseModel):
     estimated_cost_usd: float | None = None
     verified_quotes: list[VerifiedQuoteClaim] = Field(default_factory=list)
     certificate_seal_sha256: str
+    ed25519_key_id: str | None = None
+    ed25519_signature: str | None = None
+    ledger_seq_index: int | None = None
+    ledger_leaf_hash: str | None = None
     issuer: str = "MNB Veritas Forensic Evidence Engine"
+
+
+# --- Cryptographic Signing & RFC 9162 Ledger Schemas (Phase 3 & 4) ---
+
+class PublicSigningKeyResponse(BaseModel):
+    key_id: str
+    algorithm: str = "Ed25519"
+    public_key_b64u: str
+
+
+class ProofReceiptClaimDigest(BaseModel):
+    claim_id: str
+    claim_text_sha256: str
+    claim_verdict: str
+    matched_doc_id: str | None = None
+    quote_verified: bool = False
+
+
+class ProofReceiptResponse(BaseModel):
+    receipt_version: str = "1.0"
+    audit_id: str
+    seq_index: int | None = None
+    leaf_hash: str | None = None
+    receipt_sha256: str
+    policy: str
+    decision: str
+    verdict: str
+    timestamp: str
+    query_sha256: str
+    answer_sha256: str
+    answer_length: int
+    claims_digest: str
+    claim_verdicts: list[ProofReceiptClaimDigest] = Field(default_factory=list)
+    source_ids: list[str] = Field(default_factory=list)
+    primary_model: str
+    auditor_model: str | None = None
+    record_hash: str | None = None
+    key_id: str
+    algorithm: str = "Ed25519"
+    public_key_b64u: str
+    signature_ed25519: str
+
+
+class LedgerSnapshotResponse(BaseModel):
+    snapshot_id: str
+    tree_size: int
+    root_hash: str
+    key_id: str
+    public_key_b64u: str
+    signature_ed25519: str
+    created_at: datetime
+
+
+class LedgerProofResponse(BaseModel):
+    audit_id: str
+    seq_index: int
+    tree_size: int
+    leaf_hash: str
+    receipt_sha256: str
+    root_hash: str
+    snapshot_id: str
+    snapshot_key_id: str
+    snapshot_signature_ed25519: str
+    audit_path: list[str] = Field(default_factory=list)
+    verified_locally: bool = True
 
 
 # --- App Key Schemas ---

@@ -309,3 +309,66 @@ export interface CustomTestCase {
   test_goal: string;
 }
 
+export interface PublicSigningKey {
+  key_id: string;
+  algorithm: string;
+  public_key_b64u: string;
+}
+
+export interface ProofReceiptClaimDigest {
+  claim_id: string;
+  claim_text_sha256: string;
+  claim_verdict: string;
+  matched_doc_id?: string | null;
+  quote_verified: boolean;
+}
+
+export interface ProofReceipt {
+  receipt_version: string;
+  audit_id: string;
+  seq_index?: number | null;
+  leaf_hash?: string | null;
+  receipt_sha256: string;
+  policy: string;
+  decision: string;
+  verdict: string;
+  timestamp: string;
+  query_sha256: string;
+  answer_sha256: string;
+  answer_length: number;
+  claims_digest: string;
+  claim_verdicts: ProofReceiptClaimDigest[];
+  source_ids: string[];
+  primary_model: string;
+  auditor_model?: string | null;
+  record_hash?: string | null;
+  key_id: string;
+  algorithm: string;
+  public_key_b64u: string;
+  signature_ed25519: string;
+}
+
+export interface LedgerSnapshot {
+  snapshot_id: string;
+  tree_size: number;
+  root_hash: string;
+  key_id: string;
+  public_key_b64u: string;
+  signature_ed25519: string;
+  created_at: string;
+}
+
+export interface LedgerProof {
+  audit_id: string;
+  seq_index: number;
+  tree_size: number;
+  leaf_hash: string;
+  receipt_sha256: string;
+  root_hash: string;
+  snapshot_id: string;
+  snapshot_key_id: string;
+  snapshot_signature_ed25519: string;
+  audit_path: string[];
+  verified_locally: boolean;
+}
+

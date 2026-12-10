@@ -79,6 +79,10 @@ class Settings(BaseSettings):
     # Compliance & Incident Alerting
     COMPLIANCE_WEBHOOK_URL: str | None = None
 
+    # Cryptographic Signing & Immutable Ledger (Phase 3 & 4)
+    VERITAS_SIGNING_PRIVATE_KEY: str | None = None
+    LEDGER_IMMUTABLE_MODE: bool = True
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -38,7 +38,7 @@ from app.gateway.registry import build_default_router
 from app.gateway.router import VeritasRouter
 from app.ingestion.parser import extract_pdf_chunks
 from app.services.embeddings import generate_embedding, generate_embeddings_batch
-from app.models.db import VeritasAppKey, VeritasAuditLog, VeritasSource
+from app.models.db import VeritasAppKey, VeritasAuditLog, VeritasLedgerEntry, VeritasSource, utcnow
 from app.models.schemas import (
     AppKeyCreatedResponse,
     AppKeyCreateRequest,
@@ -56,7 +56,11 @@ from app.models.schemas import (
     HumanReviewRequest,
     HumanReviewResponse,
     Lab,
+    LedgerProofResponse,
+    LedgerSnapshotResponse,
     PolicyMode,
+    ProofReceiptResponse,
+    PublicSigningKeyResponse,
     RevisionSummary,
     SourceCreateRequest,
     SourceExpiryUpdateRequest,
@@ -67,6 +71,18 @@ from app.models.schemas import (
 )
 from app.pipeline.s5_revision import assemble_revision_from_audits
 from app.pipeline.veritas_engine import SourceDoc, VeritasPipeline
+from app.services.merkle_ledger import (
+    build_ledger_inclusion_proof,
+    build_snapshot_signable_payload,
+    compute_merkle_root,
+    get_latest_snapshot_with_genesis,
+    sync_missing_ledger_entries,
+)
+from app.services.signing import (
+    get_public_key_info,
+    sign_canonical_object,
+    sign_proof_receipt,
+)
 
 logger = logging.getLogger("veritas.api")
 
@@ -1221,7 +1237,12 @@ async def delete_audit_endpoint(
     db: AsyncSession = Depends(get_db_session),
     client: AuthenticatedClient = Depends(verify_authenticated_client),
 ) -> dict[str, Any]:
-    """Deletes a single audit record and canonically re-seals the remaining SHA-256 chain."""
+    """Deletes a single audit record unless LEDGER_IMMUTABLE_MODE is enforced."""
+    if get_settings().LEDGER_IMMUTABLE_MODE:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Audit ledger is running in immutable mode (LEDGER_IMMUTABLE_MODE=true); ledgered audit records cannot be deleted.",
+        )
     res = await delete_audit_record(db, audit_id)
     if res is None:
         raise HTTPException(
@@ -1236,8 +1257,117 @@ async def clear_all_audits_endpoint(
     db: AsyncSession = Depends(get_db_session),
     client: AuthenticatedClient = Depends(verify_authenticated_client),
 ) -> dict[str, Any]:
-    """Clears all stored audit records and resets the SHA-256 ledger cleanly to GENESIS."""
+    """Clears all stored audit records unless LEDGER_IMMUTABLE_MODE is enforced."""
+    if get_settings().LEDGER_IMMUTABLE_MODE:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Audit ledger is running in immutable mode (LEDGER_IMMUTABLE_MODE=true); ledgered audit records cannot be cleared.",
+        )
     return await clear_all_audit_records(db)
+
+
+@router.get("/keys/public", response_model=PublicSigningKeyResponse)
+async def get_public_signing_key() -> PublicSigningKeyResponse:
+    """Returns MNB Veritas Ed25519 verification public key and vk_<16hex> identifier."""
+    return PublicSigningKeyResponse(**get_public_key_info())
+
+
+@router.get("/ledger/snapshot/latest", response_model=LedgerSnapshotResponse)
+async def get_latest_ledger_snapshot(
+    db: AsyncSession = Depends(get_db_session),
+) -> LedgerSnapshotResponse:
+    """Returns the latest signed RFC 9162 Merkle ledger tree-head snapshot."""
+    pub_info = get_public_key_info()
+    snap = await get_latest_snapshot_with_genesis(db)
+    if snap is None:
+        empty_root = compute_merkle_root([]).hex()
+        now = utcnow()
+        snapshot_id = f"vl_000000_{empty_root[:12]}"
+        sig = sign_canonical_object(
+            build_snapshot_signable_payload(
+                snapshot_id=snapshot_id,
+                tree_size=0,
+                root_hash=empty_root,
+                key_id=pub_info["key_id"],
+                created_at=now,
+            )
+        )
+        return LedgerSnapshotResponse(
+            snapshot_id=snapshot_id,
+            tree_size=0,
+            root_hash=empty_root,
+            key_id=pub_info["key_id"],
+            public_key_b64u=pub_info["public_key_b64u"],
+            signature_ed25519=sig,
+            created_at=now,
+        )
+
+    return LedgerSnapshotResponse(
+        snapshot_id=snap.snapshot_id,
+        tree_size=snap.tree_size,
+        root_hash=snap.root_hash,
+        key_id=snap.key_id,
+        public_key_b64u=pub_info["public_key_b64u"],
+        signature_ed25519=snap.signature_ed25519,
+        created_at=snap.created_at,
+    )
+
+
+@router.get("/ledger/proof/{audit_id}", response_model=LedgerProofResponse)
+async def get_ledger_inclusion_proof(
+    audit_id: str,
+    db: AsyncSession = Depends(get_db_session),
+) -> LedgerProofResponse:
+    """Returns RFC 9162 Merkle inclusion proof binding audit_id into the signed tree snapshot."""
+    proof = await build_ledger_inclusion_proof(db, audit_id)
+    if proof is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Ledger entry for audit '{audit_id}' not found",
+        )
+    return LedgerProofResponse(**proof)
+
+
+@router.get("/audits/{audit_id}/receipt", response_model=ProofReceiptResponse)
+async def get_audit_proof_receipt(
+    audit_id: str,
+    db: AsyncSession = Depends(get_db_session),
+    client: AuthenticatedClient = Depends(verify_authenticated_client),
+) -> ProofReceiptResponse:
+    """Exports an Ed25519-signed, canonical Zero-PII Proof Receipt for offline/browser verification."""
+    audit = (
+        await db.execute(select(VeritasAuditLog).where(VeritasAuditLog.audit_id == audit_id))
+    ).scalar_one_or_none()
+    if not audit:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Audit log '{audit_id}' not found",
+        )
+
+    ledger_entry = (
+        await db.execute(select(VeritasLedgerEntry).where(VeritasLedgerEntry.audit_id == audit_id))
+    ).scalar_one_or_none()
+    if ledger_entry is None:
+        await sync_missing_ledger_entries(db)
+        ledger_entry = (
+            await db.execute(select(VeritasLedgerEntry).where(VeritasLedgerEntry.audit_id == audit_id))
+        ).scalar_one_or_none()
+
+    receipt = sign_proof_receipt(
+        audit_id=audit.audit_id,
+        created_at=audit.created_at,
+        query_text=audit.query_text,
+        answer=audit.answer,
+        verdict=audit.verdict,
+        policy_applied=audit.policy_applied,
+        primary_model=audit.primary_model,
+        auditor_model=audit.auditor_model,
+        claim_audits=audit.claim_audits or [],
+        record_hash=audit.record_hash,
+        seq_index=ledger_entry.seq_index if ledger_entry else None,
+        leaf_hash=ledger_entry.leaf_hash if ledger_entry else None,
+    )
+    return ProofReceiptResponse(**receipt)
 
 
 @router.get("/audits/{audit_id}/certificate")
@@ -1262,7 +1392,38 @@ async def get_audit_certificate(
     chain_res = await verify_audit_chain_integrity(db)
     chain_verified = bool(chain_res.get("valid", False))
 
-    cert_data = build_certificate_data(audit, chain_verified=chain_verified)
+    ledger_entry = (
+        await db.execute(select(VeritasLedgerEntry).where(VeritasLedgerEntry.audit_id == audit_id))
+    ).scalar_one_or_none()
+    if ledger_entry is None:
+        await sync_missing_ledger_entries(db)
+        ledger_entry = (
+            await db.execute(select(VeritasLedgerEntry).where(VeritasLedgerEntry.audit_id == audit_id))
+        ).scalar_one_or_none()
+
+    receipt = sign_proof_receipt(
+        audit_id=audit.audit_id,
+        created_at=audit.created_at,
+        query_text=audit.query_text,
+        answer=audit.answer,
+        verdict=audit.verdict,
+        policy_applied=audit.policy_applied,
+        primary_model=audit.primary_model,
+        auditor_model=audit.auditor_model,
+        claim_audits=audit.claim_audits or [],
+        record_hash=audit.record_hash,
+        seq_index=ledger_entry.seq_index if ledger_entry else None,
+        leaf_hash=ledger_entry.leaf_hash if ledger_entry else None,
+    )
+
+    cert_data = build_certificate_data(
+        audit,
+        chain_verified=chain_verified,
+        ed25519_key_id=receipt["key_id"],
+        ed25519_signature=receipt["signature_ed25519"],
+        ledger_seq_index=ledger_entry.seq_index if ledger_entry else None,
+        ledger_leaf_hash=ledger_entry.leaf_hash if ledger_entry else None,
+    )
 
     if format.lower() == "pdf":
         pdf_bytes = render_certificate_pdf(cert_data)

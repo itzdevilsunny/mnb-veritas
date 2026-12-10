@@ -263,7 +263,10 @@ async def test_concurrent_audit_writes_preserve_chain_integrity(
 @pytest.mark.asyncio
 async def test_delete_audit_preserves_chain_integrity(
     client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Enable mutable deletion explicitly for chain-relink deletion testing
+    monkeypatch.setattr(get_settings(), "LEDGER_IMMUTABLE_MODE", False)
     # 1. Create 3 sequential audit entries
     r1 = await client.post("/v1/verify", json={"query": "Audit delete test query one", "policy": "standard"})
     r2 = await client.post("/v1/verify", json={"query": "Audit delete test query two", "policy": "standard"})

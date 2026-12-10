@@ -8,7 +8,8 @@ from typing import Any
 from sqlalchemy import delete, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.db import VeritasAuditLog, utcnow
+from app.models.db import VeritasAuditLog, VeritasLedgerEntry, VeritasLedgerSnapshot, utcnow
+from app.services.merkle_ledger import append_ledger_entry_for_audit
 
 logger = logging.getLogger("veritas.audit_chain")
 
@@ -189,6 +190,8 @@ async def write_audit_log(
             record_hash=record_hash,
         )
         db.add(entry)
+        await db.flush()
+        await append_ledger_entry_for_audit(db, entry)
         await db.commit()
         await db.refresh(entry)
         return entry
@@ -297,6 +300,7 @@ async def delete_audit_record(db: AsyncSession, audit_id: str) -> dict[str, Any]
         row = (await db.execute(stmt)).scalar_one_or_none()
         if not row:
             return None
+        await db.execute(delete(VeritasLedgerEntry).where(VeritasLedgerEntry.audit_id == audit_id))
         await db.delete(row)
         await db.flush()
         chain_info = await _relink_audit_chain_unlocked(db)
@@ -313,6 +317,8 @@ async def clear_all_audit_records(db: AsyncSession) -> dict[str, Any]:
     the SHA-256 ledger cleanly to empty GENESIS state.
     """
     async with get_audit_chain_lock():
+        await db.execute(delete(VeritasLedgerSnapshot))
+        await db.execute(delete(VeritasLedgerEntry))
         res = await db.execute(delete(VeritasAuditLog))
         deleted_count = int(res.rowcount or 0)
         await db.commit()

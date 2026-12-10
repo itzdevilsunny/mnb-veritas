@@ -120,3 +120,35 @@ class VeritasAuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True, nullable=False
     )
+
+
+class VeritasLedgerEntry(Base):
+    """Append-only RFC 9162 Merkle ledger entry bound to a single audit record."""
+
+    __tablename__ = "veritas_ledger_entries"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    audit_id: Mapped[str] = mapped_column(String(40), unique=True, index=True, nullable=False)
+    seq_index: Mapped[int] = mapped_column(Integer, unique=True, index=True, nullable=False)
+    leaf_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    receipt_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True, nullable=False
+    )
+
+
+class VeritasLedgerSnapshot(Base):
+    """Signed Merkle tree head snapshot implementing Certificate Transparency style consistency."""
+
+    __tablename__ = "veritas_ledger_snapshots"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    snapshot_id: Mapped[str] = mapped_column(String(48), unique=True, index=True, nullable=False)
+    tree_size: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    root_hash: Mapped[str] = mapped_column(String(80), nullable=False)
+    key_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    signature_ed25519: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True, nullable=False
+    )

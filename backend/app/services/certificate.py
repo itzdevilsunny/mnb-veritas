@@ -32,6 +32,11 @@ def compute_certificate_seal(
 def build_certificate_data(
     audit: VeritasAuditLog,
     chain_verified: bool,
+    *,
+    ed25519_key_id: str | None = None,
+    ed25519_signature: str | None = None,
+    ledger_seq_index: int | None = None,
+    ledger_leaf_hash: str | None = None,
 ) -> ComplianceCertificateResponse:
     """Constructs the canonical compliance certificate schema from an audit record."""
     verified_quotes: list[VerifiedQuoteClaim] = []
@@ -76,6 +81,10 @@ def build_certificate_data(
         estimated_cost_usd=audit.estimated_cost_usd,
         verified_quotes=verified_quotes,
         certificate_seal_sha256=seal,
+        ed25519_key_id=ed25519_key_id,
+        ed25519_signature=ed25519_signature,
+        ledger_seq_index=ledger_seq_index,
+        ledger_leaf_hash=ledger_leaf_hash,
         issuer="MNB Veritas Forensic Evidence Engine",
     )
 
@@ -192,10 +201,16 @@ def render_certificate_pdf(cert: ComplianceCertificateResponse) -> bytes:
             page.insert_text(fitz.Point(36, cur_y + 20), "No factual claims extracted for this verification query.", fontsize=9, color=(0.5, 0.5, 0.5))
 
         # 6. Footer
+        footer_text = "MNB Veritas Forensic Engine · Zero-PII Telemetry · Tamper-Evident SHA-256 Linkage"
+        if cert.ed25519_key_id is not None and cert.ledger_seq_index is not None:
+            footer_text = (
+                f"MNB Veritas Forensic Engine · Ed25519 Key {cert.ed25519_key_id} · "
+                f"RFC 9162 Ledger Seq #{cert.ledger_seq_index}"
+            )
         page.draw_line(fitz.Point(36, 805), fitz.Point(559, 805), color=(0.8, 0.85, 0.9), width=1)
         page.insert_text(
             fitz.Point(36, 820),
-            "MNB Veritas Forensic Engine · Zero-PII Telemetry · Tamper-Evident SHA-256 Linkage",
+            footer_text,
             fontsize=8,
             color=(0.55, 0.60, 0.65),
         )

@@ -2,12 +2,99 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import hashlib
 import json
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
 from veritas.client import VeritasClient
+
+UNSIGNED_RECEIPT_FIELDS = frozenset({"signature_ed25519", "public_key_b64u"})
+
+
+def _b64url_decode(encoded: str) -> bytes:
+    cleaned = encoded.strip()
+    padding = (-len(cleaned)) % 4
+    return base64.urlsafe_b64decode(cleaned + ("=" * padding))
+
+
+def _canonical_json_bytes(obj: Any) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def verify_receipt_offline(
+    receipt_path: str | Path,
+    *,
+    pubkey_b64u: str | None = None,
+    answer_file: str | Path | None = None,
+) -> tuple[bool, list[str]]:
+    """
+    Offline cryptographic verification of a Veritas Ed25519 Proof Receipt.
+    Verifies canonical JCS payload signature and optional plaintext answer SHA-256 digest.
+    """
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    details: list[str] = []
+    raw_text = Path(receipt_path).read_text(encoding="utf-8")
+    receipt = json.loads(raw_text)
+
+    pub_b64 = pubkey_b64u or receipt.get("public_key_b64u")
+    sig_b64 = receipt.get("signature_ed25519")
+    if not pub_b64:
+        return False, ["Missing Ed25519 public key (pass --pubkey <base64url> or include public_key_b64u)."]
+    if not sig_b64:
+        return False, ["Missing signature_ed25519 field in receipt."]
+
+    try:
+        raw_pub = _b64url_decode(pub_b64)
+        pub_key = Ed25519PublicKey.from_public_bytes(raw_pub)
+        sig_bytes = _b64url_decode(sig_b64)
+    except Exception as exc:
+        return False, [f"Malformed public key or signature encoding: {exc}"]
+
+    derived_key_id = f"vk_{hashlib.sha256(raw_pub).hexdigest()[:16]}"
+    if receipt.get("key_id") and receipt["key_id"] != derived_key_id:
+        return False, [
+            f"Key ID mismatch: receipt claims {receipt['key_id']} but supplied pubkey hashes to {derived_key_id}."
+        ]
+
+    signable = {k: v for k, v in receipt.items() if k not in UNSIGNED_RECEIPT_FIELDS}
+    try:
+        pub_key.verify(sig_bytes, _canonical_json_bytes(signable))
+        details.append(f"Ed25519 signature valid (key_id={derived_key_id}).")
+    except InvalidSignature:
+        return False, ["Ed25519 signature verification FAILED: receipt payload altered or wrong key."]
+
+    # Verify core receipt SHA-256 digest & RFC 9162 leaf hash if present
+    core_fields = {
+        k: v
+        for k, v in signable.items()
+        if k not in {"leaf_hash", "receipt_sha256"}
+    }
+    recomputed_receipt_sha = hashlib.sha256(_canonical_json_bytes(core_fields)).hexdigest()
+    if receipt.get("receipt_sha256") and receipt["receipt_sha256"] != recomputed_receipt_sha:
+        return False, ["receipt_sha256 mismatch inside canonical proof receipt."]
+
+    if receipt.get("leaf_hash"):
+        expected_leaf = hashlib.sha256(b"\x00" + _canonical_json_bytes(core_fields)).hexdigest()
+        if receipt["leaf_hash"] != expected_leaf:
+            return False, ["RFC 9162 leaf_hash mismatch: expected SHA-256(0x00 || core_bytes)."]
+        details.append(f"RFC 9162 leaf hash intact (seq_index={receipt.get('seq_index')}).")
+
+    if answer_file is not None:
+        answer_text = Path(answer_file).read_text(encoding="utf-8")
+        actual_sha = hashlib.sha256(answer_text.encode("utf-8")).hexdigest()
+        if actual_sha != receipt.get("answer_sha256"):
+            return False, [
+                f"Answer digest mismatch: file sha256={actual_sha}, receipt answer_sha256={receipt.get('answer_sha256')}."
+            ]
+        details.append(f"Answer SHA-256 confirmed against {answer_file} ({len(answer_text)} chars).")
+
+    return True, details
 
 
 def create_parser() -> argparse.ArgumentParser:
@@ -63,10 +150,37 @@ def create_parser() -> argparse.ArgumentParser:
     )
     cert_cmd.add_argument("--out", help="Output file path (defaults to veritas-certificate-<audit_id>.<fmt>)")
 
+    # 5. verify-receipt (offline Ed25519 + SHA-256 verification)
+    vr_cmd = subparsers.add_parser(
+        "verify-receipt",
+        help="Verify an Ed25519 Proof Receipt JSON completely offline",
+    )
+    vr_cmd.add_argument("receipt_file", help="Path to proof receipt JSON file")
+    vr_cmd.add_argument("--answer-file", help="Optional plaintext answer file to check answer_sha256")
+    vr_cmd.add_argument("--pubkey", help="Optional Base64url raw Ed25519 public key override")
+    vr_cmd.add_argument("--json", action="store_true", help="Output JSON verification result")
+
     return parser
 
 
 async def run_cli_async(args: argparse.Namespace) -> int:
+    if args.command == "verify-receipt":
+        valid, details = verify_receipt_offline(
+            args.receipt_file,
+            pubkey_b64u=args.pubkey,
+            answer_file=args.answer_file,
+        )
+        if args.json:
+            print(json.dumps({"valid": valid, "details": details}, indent=2))
+        else:
+            status_label = "VALID" if valid else "INVALID"
+            print(f"\n=======================================================")
+            print(f"VERITAS RECEIPT VERIFICATION: {status_label}")
+            for line in details:
+                print(f"  - {line}")
+            print(f"=======================================================\n")
+        return 0 if valid else 2
+
     client = VeritasClient(api_url=args.url, api_key=args.key)
     try:
         if args.command == "verify":
@@ -123,7 +237,7 @@ async def run_cli_async(args: argparse.Namespace) -> int:
                 for lab, info in health.providers.items():
                     state = info.get("state", "UNKNOWN")
                     model = info.get("model", "default")
-                    print(f"  • {lab:<10}: state={state:<8} model={model}")
+                    print(f"  * {lab:<10}: state={state:<8} model={model}")
                 print(f"=======================================================\n")
             return 0
 

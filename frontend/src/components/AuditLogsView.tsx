@@ -10,6 +10,7 @@ import {
   Copy,
   Download,
   FileCheck2,
+  FileKey2,
   FileSearch,
   FileText,
   Link2,
@@ -21,7 +22,8 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
-import type { AuditChainStatus, AuditLogItem } from "@/types/veritas";
+import type { AuditChainStatus, AuditLogItem, LedgerSnapshot } from "@/types/veritas";
+import ReceiptVerifier from "@/components/ReceiptVerifier";
 
 interface AuditLogsViewProps {
   refreshKey?: number;
@@ -40,6 +42,11 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
 
   const [chainStatus, setChainStatus] = useState<AuditChainStatus | null>(null);
   const [chainLoading, setChainLoading] = useState<boolean>(false);
+  const [ledgerSnapshot, setLedgerSnapshot] = useState<LedgerSnapshot | null>(null);
+  const [receiptAuditTarget, setReceiptAuditTarget] = useState<{
+    auditId: string;
+    answer: string;
+  } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState<boolean>(false);
@@ -67,10 +74,17 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
   const verifyChain = useCallback(async () => {
     setChainLoading(true);
     try {
-      const res = await fetch("/api/audits/verify-chain", { cache: "no-store" });
+      const [res, snapRes] = await Promise.all([
+        fetch("/api/audits/verify-chain", { cache: "no-store" }),
+        fetch("/api/veritas/v1/ledger/snapshot/latest", { cache: "no-store" }),
+      ]);
       if (res.ok) {
         const data: AuditChainStatus = await res.json();
         setChainStatus(data);
+      }
+      if (snapRes.ok) {
+        const snap: LedgerSnapshot = await snapRes.json();
+        setLedgerSnapshot(snap);
       }
     } catch {
       // Non-fatal
@@ -261,6 +275,12 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
                     ? `sha256:${chainStatus.latest_record_hash.slice(0, 14)}...`
                     : "GENESIS"}{" "}
                   &middot; Tamper-Evident Append Ledger
+                </span>
+              )}
+              {ledgerSnapshot && (
+                <span className="font-mono text-[11px] opacity-85">
+                  RFC 9162 Snapshot {ledgerSnapshot.snapshot_id} &middot; Tree Size {ledgerSnapshot.tree_size} &middot; Key{" "}
+                  {ledgerSnapshot.key_id}
                 </span>
               )}
               {!chainStatus.valid && chainStatus.first_broken_audit_id && (
@@ -539,6 +559,20 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
                             <button
                               type="button"
                               onClick={() =>
+                                setReceiptAuditTarget({
+                                  auditId: item.audit_id,
+                                  answer: item.answer,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#F0F9FF] border border-[#BAE6FD] text-[11px] font-semibold text-[#0369A1] hover:bg-[#E0F2FE]"
+                              title="Verify Ed25519 Proof Receipt & RFC 9162 Merkle Inclusion Proof in Browser"
+                            >
+                              <FileKey2 className="w-3 h-3" />
+                              <span>Receipt</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
                                 setExpandedId(isExpanded ? null : item.audit_id)
                               }
                               className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#F1F5F9] border border-[#E2E8F0] text-[11px] font-semibold text-[#0F172A] hover:bg-[#E2E8F0]"
@@ -716,6 +750,14 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
           </div>
         )}
       </section>
+
+      {receiptAuditTarget && (
+        <ReceiptVerifier
+          auditId={receiptAuditTarget.auditId}
+          initialAnswer={receiptAuditTarget.answer}
+          onClose={() => setReceiptAuditTarget(null)}
+        />
+      )}
     </div>
   );
 }
