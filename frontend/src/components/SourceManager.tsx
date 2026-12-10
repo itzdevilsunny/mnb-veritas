@@ -1,7 +1,14 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, Database, RefreshCw, UploadCloud } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Database,
+  FileText,
+  RefreshCw,
+  UploadCloud,
+} from "lucide-react";
 import type { AuthorityTier, ManagedSource } from "@/types/veritas";
 
 interface SourceManagerProps {
@@ -17,24 +24,9 @@ export default function SourceManager({
   const [loading, setLoading] = useState(true);
   const [seedingBaseline, setSeedingBaseline] = useState(false);
 
-  const handleSeedBenchmarkBaseline = async () => {
-    try {
-      setSeedingBaseline(true);
-      const res = await fetch("/api/benchmark/seed-corpus", { method: "POST" });
-      if (res.ok) {
-        await fetchSources();
-      }
-    } catch {
-      // Non-fatal
-    } finally {
-      setSeedingBaseline(false);
-    }
-  };
-
-  // Helper for today's date in YYYY-MM-DD
   const getTodayDate = () => new Date().toISOString().slice(0, 10);
 
-  // PDF Form State - strictly empty initial inputs
+  // PDF Ingestion Form State — strictly empty initial inputs
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -47,7 +39,7 @@ export default function SourceManager({
   const [uploadingPdf, setUploadingPdf] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
 
-  // Direct Text Upsert Form State - complete temporal validity and primary controls
+  // Direct Text Corpus Upsert Form State — complete parity with PDF form, strictly empty text inputs
   const [textDocId, setTextDocId] = useState("");
   const [textDocTitle, setTextDocTitle] = useState("");
   const [textSnippet, setTextSnippet] = useState("");
@@ -56,69 +48,13 @@ export default function SourceManager({
   const [textValidUntil, setTextValidUntil] = useState("");
   const [textIsPrimary, setTextIsPrimary] = useState(false);
   const [savingText, setSavingText] = useState(false);
+  const [textSuccess, setTextSuccess] = useState<string | null>(null);
 
+  // Action feedback & row state
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [expandedDocId, setExpandedDocId] = useState<string | null>(null);
   const [extendingDocId, setExtendingDocId] = useState<string | null>(null);
-
-  const getAuthorityBadge = (tier: string | undefined) => {
-    const t = (tier || "regulatory").toLowerCase();
-    switch (t) {
-      case "statutory":
-        return { label: "STATUTORY", cls: "bg-purple-950/70 text-purple-300 border-purple-800/60" };
-      case "regulatory":
-        return { label: "REGULATORY", cls: "bg-sky-950/70 text-sky-300 border-sky-800/60" };
-      case "advisory":
-        return { label: "ADVISORY", cls: "bg-amber-950/70 text-amber-300 border-amber-800/60" };
-      case "draft":
-      default:
-        return { label: "DRAFT", cls: "bg-zinc-800/70 text-zinc-400 border-zinc-700/60" };
-    }
-  };
-
-  const getTemporalBadge = (validUntil: string | null) => {
-    if (!validUntil) {
-      return { label: "PERPETUAL", cls: "bg-blue-950/70 text-blue-300 border-blue-800/60" };
-    }
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const until = new Date(validUntil);
-    until.setHours(0, 0, 0, 0);
-    const diffDays = Math.ceil((until.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-
-    if (diffDays < 0) {
-      return { label: `EXPIRED (${Math.abs(diffDays)}d ago)`, cls: "bg-rose-950/70 text-rose-300 border-rose-800/60" };
-    }
-    if (diffDays <= 30) {
-      return { label: `EXPIRING (${diffDays}d left)`, cls: "bg-amber-950/70 text-amber-300 border-amber-800/60" };
-    }
-    return { label: "ACTIVE", cls: "bg-emerald-950/70 text-emerald-300 border-emerald-800/60" };
-  };
-
-  const handleExtendValidity = async (docId: string, currentUntil: string | null) => {
-    setExtendingDocId(docId);
-    try {
-      const baseDate = currentUntil ? new Date(currentUntil) : new Date();
-      baseDate.setFullYear(baseDate.getFullYear() + 1);
-      const newUntilStr = baseDate.toISOString().slice(0, 10);
-
-      const res = await fetch(`/api/sources/${encodeURIComponent(docId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ valid_until: newUntilStr }),
-      });
-      if (res.ok) {
-        await fetchSources();
-      } else {
-        const err = await res.json().catch(() => ({}));
-        setErrorMsg(err.detail ?? "Failed to extend source expiry");
-      }
-    } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : "Error extending expiry");
-    } finally {
-      setExtendingDocId(null);
-    }
-  };
+  const [archivingDocId, setArchivingDocId] = useState<string | null>(null);
 
   const fetchSources = useCallback(async () => {
     setLoading(true);
@@ -126,11 +62,12 @@ export default function SourceManager({
       const res = await fetch("/api/sources", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
-        setSources(data);
-        onSourcesChanged?.(data);
+        const list = Array.isArray(data) ? data : [];
+        setSources(list);
+        onSourcesChanged?.(list);
       }
     } catch {
-      // Ignored
+      // Non-fatal network warning
     } finally {
       setLoading(false);
     }
@@ -139,6 +76,24 @@ export default function SourceManager({
   useEffect(() => {
     void fetchSources();
   }, [fetchSources, refreshKey]);
+
+  const handleSeedBenchmarkBaseline = async () => {
+    setErrorMsg(null);
+    try {
+      setSeedingBaseline(true);
+      const res = await fetch("/api/benchmark/seed-corpus", { method: "POST" });
+      if (res.ok) {
+        await fetchSources();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setErrorMsg(err.detail ?? "Failed to seed benchmark baseline corpus");
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to seed baseline");
+    } finally {
+      setSeedingBaseline(false);
+    }
+  };
 
   const handleFileSelect = (file: File | undefined | null) => {
     if (!file) return;
@@ -149,11 +104,6 @@ export default function SourceManager({
       return;
     }
     setSelectedFile(file);
-    const stem = file.name.replace(/\.pdf$/i, "");
-    if (!docTitle) setDocTitle(stem);
-    if (!baseDocId) {
-      setBaseDocId(stem.toLowerCase().replace(/[^a-z0-9_]+/g, "_").slice(0, 32));
-    }
   };
 
   const handleUploadPdf = async (e: React.FormEvent) => {
@@ -166,12 +116,22 @@ export default function SourceManager({
       return;
     }
 
+    const effectiveDocId =
+      baseDocId.trim() ||
+      selectedFile.name
+        .replace(/\.pdf$/i, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9_]+/g, "_")
+        .slice(0, 32) ||
+      "pdf_doc";
+    const effectiveTitle = docTitle.trim() || selectedFile.name.replace(/\.pdf$/i, "");
+
     setUploadingPdf(true);
     try {
       const formData = new FormData();
       formData.append("file", selectedFile);
-      formData.append("base_doc_id", baseDocId.trim() || "pdf_doc");
-      formData.append("title", docTitle.trim() || selectedFile.name);
+      formData.append("base_doc_id", effectiveDocId);
+      formData.append("title", effectiveTitle);
       formData.append("valid_from", validFrom);
       if (validUntil.trim()) formData.append("valid_until", validUntil.trim());
       formData.append("is_primary", String(isPrimary));
@@ -208,6 +168,7 @@ export default function SourceManager({
 
     setSavingText(true);
     setErrorMsg(null);
+    setTextSuccess(null);
     try {
       const res = await fetch("/api/sources", {
         method: "POST",
@@ -223,6 +184,10 @@ export default function SourceManager({
         }),
       });
       if (res.ok) {
+        const saved = await res.json().catch(() => null);
+        setTextSuccess(
+          `Upserted ${saved?.doc_id || textDocId.trim()} (${textSnippet.trim().length} chars)`
+        );
         setTextDocId("");
         setTextDocTitle("");
         setTextSnippet("");
@@ -230,8 +195,8 @@ export default function SourceManager({
         setTextIsPrimary(false);
         await fetchSources();
       } else {
-        const d = await res.json();
-        setErrorMsg(d.detail ?? "Failed to save snippet");
+        const d = await res.json().catch(() => ({}));
+        setErrorMsg(d.detail ?? "Failed to save direct text corpus");
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Error saving text source");
@@ -240,12 +205,41 @@ export default function SourceManager({
     }
   };
 
+  const handleExtendValidity = async (docId: string, currentUntil: string | null) => {
+    setExtendingDocId(docId);
+    setErrorMsg(null);
+    try {
+      const baseDate = currentUntil ? new Date(`${currentUntil}T00:00:00Z`) : new Date();
+      baseDate.setUTCFullYear(baseDate.getUTCFullYear() + 1);
+      const newUntilStr = baseDate.toISOString().slice(0, 10);
+
+      const res = await fetch(`/api/sources/${encodeURIComponent(docId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ valid_until: newUntilStr }),
+      });
+      if (res.ok) {
+        await fetchSources();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setErrorMsg(err.detail ?? "Failed to extend source expiry");
+      }
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : "Error extending expiry");
+    } finally {
+      setExtendingDocId(null);
+    }
+  };
+
   const handleArchive = async (docId: string) => {
+    setArchivingDocId(docId);
+    setErrorMsg(null);
     try {
       const res = await fetch(`/api/sources/${encodeURIComponent(docId)}`, {
         method: "DELETE",
       });
       if (res.ok) {
+        if (expandedDocId === docId) setExpandedDocId(null);
         await fetchSources();
       } else {
         const err = await res.json().catch(() => ({}));
@@ -253,450 +247,639 @@ export default function SourceManager({
       }
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : "Error archiving source");
+    } finally {
+      setArchivingDocId(null);
     }
   };
 
+  const getAuthorityBadge = (tier: string | undefined) => {
+    const t = (tier || "regulatory").toLowerCase();
+    switch (t) {
+      case "statutory":
+        return {
+          label: "STATUTORY",
+          cls: "bg-[#F1F5F9] text-[#0F172A] border border-[#E2E8F0]",
+        };
+      case "regulatory":
+        return {
+          label: "REGULATORY",
+          cls: "bg-[#E0F2FE] text-[#075985] border border-[#0369A1]/20",
+        };
+      case "advisory":
+        return {
+          label: "ADVISORY",
+          cls: "bg-[#FFFBEB] text-[#92400E] border border-[#B45309]/20",
+        };
+      case "draft":
+      default:
+        return {
+          label: "DRAFT",
+          cls: "bg-[#F8FAFC] text-[#475569] border border-[#CBD5E1]",
+        };
+    }
+  };
+
+  const getTemporalStatus = (validUntil: string | null) => {
+    if (!validUntil) {
+      return {
+        label: "PERPETUAL",
+        cls: "bg-[#F0F9FF] text-[#075985] border border-[#0369A1]/20",
+        dotCls: "bg-[#0369A1]",
+      };
+    }
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const until = new Date(`${validUntil}T00:00:00`);
+    until.setHours(0, 0, 0, 0);
+    const diffDays = Math.ceil((until.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+
+    if (diffDays < 0) {
+      return {
+        label: `EXPIRED (${Math.abs(diffDays)}d ago)`,
+        cls: "bg-[#FEF2F2] text-[#991B1B] border border-[#B91C1C]/20",
+        dotCls: "bg-[#B91C1C]",
+      };
+    }
+    if (diffDays <= 30) {
+      return {
+        label: `EXPIRING (${diffDays}d left)`,
+        cls: "bg-[#FFFBEB] text-[#92400E] border border-[#B45309]/20",
+        dotCls: "bg-[#B45309]",
+      };
+    }
+    return {
+      label: "ACTIVE",
+      cls: "bg-[#ECFDF5] text-[#065F46] border border-[#047857]/20",
+      dotCls: "bg-[#047857]",
+    };
+  };
+
   return (
-    <div className="space-y-6">
-      {/* CORPUS INGESTION // PDF PARSER */}
+    <div className="flex flex-col gap-6 font-sans text-[#0F172A]">
+      {/* CARD 1: CORPUS INGESTION // PDF PARSER */}
       <form
         onSubmit={handleUploadPdf}
-        className="rounded-xl border border-[#27272A] bg-[#111114] p-5 space-y-4"
+        className="bg-white border border-[#E2E8F0] rounded-md overflow-hidden"
       >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-zinc-300">
-              Corpus Ingestion // PDF Parser
-            </span>
-            <span className="rounded bg-sky-950/70 px-2 py-0.5 font-mono text-[10px] text-sky-400 border border-sky-800/50">
+        <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-[#F1F5F9] border-b border-[#E2E8F0]">
+          <div className="flex items-center gap-3">
+            <h1 className="font-display text-[13px] font-bold uppercase tracking-wider text-[#0F172A]">
+              CORPUS INGESTION // PDF PARSER
+            </h1>
+            <span className="px-2 py-0.5 rounded bg-[#E0F2FE] text-[#075985] font-mono text-xs font-medium">
               /v1/sources/upload
             </span>
           </div>
-          <span className="font-mono text-[11px] text-zinc-400">
+          <span className="font-mono text-xs text-[#475569]">
             Tabular Markdown + Prose Parser
           </span>
-        </div>
+        </header>
 
-        {/* Dropzone */}
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => fileInputRef.current?.click()}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
+        <div className="p-6 flex flex-col gap-4">
+          {/* Dashed PDF Dropzone */}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => fileInputRef.current?.click()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                fileInputRef.current?.click();
+              }
+            }}
+            onDragOver={(e) => {
               e.preventDefault();
-              fileInputRef.current?.click();
-            }
-          }}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={(e) => {
-            e.preventDefault();
-            setIsDragging(false);
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            setIsDragging(false);
-            handleFileSelect(e.dataTransfer.files?.[0]);
-          }}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition ${
-            isDragging
-              ? "border-emerald-500 bg-emerald-500/10 text-emerald-200"
-              : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:border-zinc-700"
-          }`}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/pdf,.pdf"
-            onChange={(e) => handleFileSelect(e.target.files?.[0])}
-            className="hidden"
-          />
-          <div className="mb-2 flex justify-center text-zinc-400">
-            <UploadCloud className="h-8 w-8 text-emerald-400" />
-          </div>
-          <div className="text-xs font-medium text-zinc-200">
+              setIsDragging(true);
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+              handleFileSelect(e.dataTransfer.files?.[0]);
+            }}
+            className={`border-2 border-dashed rounded-md p-6 text-center flex flex-col items-center justify-center gap-2 cursor-pointer transition-colors ${
+              isDragging
+                ? "border-[#0369A1] bg-[#E0F2FE]/40"
+                : selectedFile
+                ? "border-[#047857]/50 bg-[#ECFDF5]/40"
+                : "border-[#CBD5E1] bg-[#F8FAFC] hover:border-[#0369A1]"
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/pdf,.pdf"
+              onChange={(e) => handleFileSelect(e.target.files?.[0])}
+              className="hidden"
+            />
+            <UploadCloud
+              className={`w-7 h-7 ${
+                selectedFile ? "text-[#047857]" : "text-[#0369A1]"
+              }`}
+            />
             {selectedFile ? (
-              <span className="text-emerald-400 font-mono font-bold">
-                {selectedFile.name} ({(selectedFile.size / 1024 / 1024).toFixed(2)} MB)
-              </span>
+              <div className="flex flex-col items-center gap-0.5">
+                <span className="font-mono text-xs font-semibold text-[#065F46] tabular-nums">
+                  {selectedFile.name} ({(selectedFile.size / 1024 / 1024).toFixed(2)} MB)
+                </span>
+                <span className="font-mono text-[11px] text-[#475569]">
+                  Click to change selected PDF document
+                </span>
+              </div>
             ) : (
-              "Tap to select or drop official .PDF"
+              <>
+                <span className="text-[13px] font-semibold text-[#0F172A]">
+                  Tap or drop official .PDF
+                </span>
+                <span className="font-mono text-xs text-[#475569]">
+                  PDF documents undergo strict extraction &amp; sentence indexing
+                </span>
+              </>
             )}
           </div>
-          <p className="mt-1 font-mono text-[11px] text-zinc-500">
-            PDF documents undergo strict extraction &amp; sentence indexing
-          </p>
-        </div>
 
-        {/* Metadata Inputs */}
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div className="space-y-1">
-            <label className="block text-[10px] font-mono uppercase text-zinc-500">
-              BASE_DOC_ID
+          {/* Row 1: Base Doc ID & Title */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+                BASE DOC ID
+              </span>
+              <input
+                type="text"
+                required
+                value={baseDocId}
+                onChange={(e) => setBaseDocId(e.target.value)}
+                placeholder="e.g. budget_annexure_2025"
+                className="w-full rounded bg-white border border-[#CBD5E1] px-3 py-2 font-mono text-xs tabular-nums text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0369A1] focus:ring-1 focus:ring-[#0369A1] focus:outline-none"
+              />
             </label>
-            <input
-              type="text"
-              required
-              value={baseDocId}
-              onChange={(e) => setBaseDocId(e.target.value)}
-              placeholder="e.g. budget_annexure_2025"
-              className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-500/80 focus:outline-none"
-            />
-          </div>
 
-          <div className="space-y-1">
-            <label className="block text-[10px] font-mono uppercase text-zinc-500">
-              DOC TITLE
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+                DOC TITLE
+              </span>
+              <input
+                type="text"
+                required
+                value={docTitle}
+                onChange={(e) => setDocTitle(e.target.value)}
+                placeholder="e.g. FY 2025-26 Expenditure Profile Part II"
+                className="w-full rounded bg-white border border-[#CBD5E1] px-3 py-2 text-[13px] text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0369A1] focus:ring-1 focus:ring-[#0369A1] focus:outline-none"
+              />
             </label>
-            <input
-              type="text"
-              required
-              value={docTitle}
-              onChange={(e) => setDocTitle(e.target.value)}
-              placeholder="e.g. FY 2025-26 Expenditure Profile Part II"
-              className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 text-xs text-zinc-200 focus:border-emerald-500/80 focus:outline-none"
-            />
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          <div className="space-y-1">
-            <label className="block text-[10px] font-mono uppercase text-zinc-500">
-              VALID FROM
+          {/* Row 2: Temporal Bounds & Authority Tier */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+                VALID FROM
+              </span>
+              <input
+                type="date"
+                required
+                value={validFrom}
+                onChange={(e) => setValidFrom(e.target.value)}
+                className="w-full rounded bg-white border border-[#CBD5E1] px-3 py-2 font-mono text-xs tabular-nums text-[#0F172A] focus:border-[#0369A1] focus:ring-1 focus:ring-[#0369A1] focus:outline-none"
+              />
             </label>
-            <input
-              type="date"
-              required
-              value={validFrom}
-              onChange={(e) => setValidFrom(e.target.value)}
-              className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-500/80 focus:outline-none"
-            />
-          </div>
 
-          <div className="space-y-1">
-            <label className="block text-[10px] font-mono uppercase text-zinc-500">
-              VALID UNTIL (OPTIONAL)
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+                VALID UNTIL (OPTIONAL)
+              </span>
+              <input
+                type="date"
+                value={validUntil}
+                onChange={(e) => setValidUntil(e.target.value)}
+                className="w-full rounded bg-white border border-[#CBD5E1] px-3 py-2 font-mono text-xs tabular-nums text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0369A1] focus:ring-1 focus:ring-[#0369A1] focus:outline-none"
+              />
             </label>
-            <input
-              type="date"
-              value={validUntil}
-              onChange={(e) => setValidUntil(e.target.value)}
-              className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-500/80 focus:outline-none"
-            />
-          </div>
 
-          <div className="space-y-1">
-            <label className="block text-[10px] font-mono uppercase text-zinc-500">
-              AUTHORITY TIER
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+                AUTHORITY TIER
+              </span>
+              <select
+                value={authorityTier}
+                onChange={(e) => setAuthorityTier(e.target.value as AuthorityTier)}
+                className="w-full rounded bg-white border border-[#CBD5E1] px-3 py-2 text-[13px] text-[#0F172A] focus:border-[#0369A1] focus:ring-1 focus:ring-[#0369A1] focus:outline-none"
+              >
+                <option value="statutory">Statutory (Gazette / Act / Cabinet)</option>
+                <option value="regulatory">Regulatory (RBI / SEBI Direction)</option>
+                <option value="advisory">Advisory (Guidance Note)</option>
+                <option value="draft">Draft (Discussion Paper)</option>
+              </select>
             </label>
-            <select
-              value={authorityTier}
-              onChange={(e) => setAuthorityTier(e.target.value as AuthorityTier)}
-              className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-500/80 focus:outline-none"
-            >
-              <option value="statutory">Statutory (Gazette / Act / Cabinet)</option>
-              <option value="regulatory">Regulatory (RBI / SEBI Direction)</option>
-              <option value="advisory">Advisory (Guidance Note)</option>
-              <option value="draft">Draft (Discussion Paper)</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between pt-1">
-          <label className="flex items-center gap-2 font-mono text-xs text-zinc-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={isPrimary}
-              onChange={(e) => setIsPrimary(e.target.checked)}
-              className="h-4 w-4 accent-emerald-500"
-            />
-            <span>Set as Primary Source (Precedence)</span>
-          </label>
-
-          <button
-            type="submit"
-            disabled={uploadingPdf || !selectedFile}
-            className="rounded border border-emerald-600/70 bg-emerald-950/60 px-4 py-1.5 font-mono text-xs font-bold uppercase tracking-wider text-emerald-300 transition hover:bg-emerald-900/60 disabled:opacity-50"
-          >
-            {uploadingPdf ? "Parsing & Chunking..." : "Upload & Chunk PDF"}
-          </button>
-        </div>
-
-        {uploadSuccess && (
-          <div className="rounded-lg border border-emerald-800/80 bg-emerald-950/40 p-2.5 font-mono text-xs text-emerald-300 flex items-center gap-1.5">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-            <span>{uploadSuccess}</span>
-          </div>
-        )}
-      </form>
-
-      {/* DIRECT TEXT CORPUS UPSERT */}
-      <form
-        onSubmit={handleSaveTextSource}
-        className="rounded-xl border border-[#27272A] bg-[#111114] p-5 space-y-4"
-      >
-        <div className="flex items-center justify-between">
-          <span className="font-mono text-xs font-semibold uppercase tracking-wider text-zinc-300">
-            Direct Text Corpus Upsert
-          </span>
-          <span className="font-mono text-[10px] text-zinc-500">POST /v1/sources</span>
-        </div>
-
-        {/* Row 1: ID, Title, Authority Tier */}
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          <div className="space-y-1">
-            <label className="block text-[10px] font-mono uppercase text-zinc-500">
-              DOC_ID
-            </label>
-            <input
-              type="text"
-              required
-              value={textDocId}
-              onChange={(e) => setTextDocId(e.target.value)}
-              placeholder="e.g. gazette_notif_49"
-              className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-500/80 focus:outline-none"
-            />
           </div>
 
-          <div className="space-y-1">
-            <label className="block text-[10px] font-mono uppercase text-zinc-500">
-              DOCUMENT TITLE
-            </label>
-            <input
-              type="text"
-              required
-              value={textDocTitle}
-              onChange={(e) => setTextDocTitle(e.target.value)}
-              placeholder="e.g. RBI Master Direction Notification"
-              className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 text-xs text-zinc-200 focus:border-emerald-500/80 focus:outline-none"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label className="block text-[10px] font-mono uppercase text-zinc-500">
-              AUTHORITY TIER
-            </label>
-            <select
-              value={textAuthorityTier}
-              onChange={(e) => setTextAuthorityTier(e.target.value as AuthorityTier)}
-              className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-500/80 focus:outline-none"
-            >
-              <option value="statutory">Statutory Tier (Act / Gazette)</option>
-              <option value="regulatory">Regulatory Tier (Circular)</option>
-              <option value="advisory">Advisory Tier (Guidance)</option>
-              <option value="draft">Draft Tier (Discussion)</option>
-            </select>
-          </div>
-        </div>
-
-        {/* Row 2: Valid From, Valid Until, Primary Checkbox */}
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3 items-end">
-          <div className="space-y-1">
-            <label className="block text-[10px] font-mono uppercase text-zinc-500">
-              VALID FROM
-            </label>
-            <input
-              type="date"
-              required
-              value={textValidFrom}
-              onChange={(e) => setTextValidFrom(e.target.value)}
-              className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-500/80 focus:outline-none"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label className="block text-[10px] font-mono uppercase text-zinc-500">
-              VALID UNTIL (OPTIONAL)
-            </label>
-            <input
-              type="date"
-              value={textValidUntil}
-              onChange={(e) => setTextValidUntil(e.target.value)}
-              className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs text-zinc-200 focus:border-emerald-500/80 focus:outline-none"
-            />
-          </div>
-
-          <div className="flex items-center h-9">
-            <label className="flex items-center gap-2 font-mono text-xs text-zinc-300 cursor-pointer">
+          {/* Primary Checkbox + Primary Action */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
               <input
                 type="checkbox"
-                checked={textIsPrimary}
-                onChange={(e) => setTextIsPrimary(e.target.checked)}
-                className="h-4 w-4 accent-emerald-500"
+                checked={isPrimary}
+                onChange={(e) => setIsPrimary(e.target.checked)}
+                className="h-4 w-4 rounded border-[#CBD5E1] accent-[#0F172A] focus:ring-[#0369A1]"
               />
-              <span>Set as Primary Source (Precedence)</span>
+              <span className="text-[13px] text-[#0F172A]">
+                Set as Primary Source (Precedence)
+              </span>
+            </label>
+
+            <button
+              type="submit"
+              disabled={uploadingPdf || !selectedFile}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-[#0F172A] text-white text-[13px] font-semibold hover:bg-[#1E293B] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {uploadingPdf ? "Parsing & Chunking..." : "Upload & Chunk PDF"}
+            </button>
+          </div>
+
+          {uploadSuccess && (
+            <div className="rounded border border-[#047857]/30 bg-[#ECFDF5] px-3 py-2 font-mono text-xs text-[#065F46] flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-[#047857]" />
+              <span>{uploadSuccess}</span>
+            </div>
+          )}
+        </div>
+      </form>
+
+      {/* CARD 2: DIRECT TEXT CORPUS UPSERT */}
+      <form
+        onSubmit={handleSaveTextSource}
+        className="bg-white border border-[#E2E8F0] rounded-md overflow-hidden"
+      >
+        <header className="flex items-center justify-between px-4 py-3 bg-[#F1F5F9] border-b border-[#E2E8F0]">
+          <h2 className="font-display text-[13px] font-bold uppercase tracking-wider text-[#0F172A]">
+            DIRECT TEXT CORPUS UPSERT
+          </h2>
+          <span className="font-mono text-xs text-[#475569]">POST /v1/sources</span>
+        </header>
+
+        <div className="p-6 flex flex-col gap-4">
+          {/* Row 1: Doc ID, Title, Authority Tier */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+                DOC ID
+              </span>
+              <input
+                type="text"
+                required
+                value={textDocId}
+                onChange={(e) => setTextDocId(e.target.value)}
+                placeholder="e.g. gazette_notif_49"
+                className="w-full rounded bg-white border border-[#CBD5E1] px-3 py-2 font-mono text-xs tabular-nums text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0369A1] focus:ring-1 focus:ring-[#0369A1] focus:outline-none"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+                DOCUMENT TITLE
+              </span>
+              <input
+                type="text"
+                required
+                value={textDocTitle}
+                onChange={(e) => setTextDocTitle(e.target.value)}
+                placeholder="e.g. RBI Master Direction Notification"
+                className="w-full rounded bg-white border border-[#CBD5E1] px-3 py-2 text-[13px] text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0369A1] focus:ring-1 focus:ring-[#0369A1] focus:outline-none"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+                AUTHORITY TIER
+              </span>
+              <select
+                value={textAuthorityTier}
+                onChange={(e) => setTextAuthorityTier(e.target.value as AuthorityTier)}
+                className="w-full rounded bg-white border border-[#CBD5E1] px-3 py-2 text-[13px] text-[#0F172A] focus:border-[#0369A1] focus:ring-1 focus:ring-[#0369A1] focus:outline-none"
+              >
+                <option value="statutory">Statutory Tier (Act / Gazette)</option>
+                <option value="regulatory">Regulatory Tier (Circular)</option>
+                <option value="advisory">Advisory Tier (Guidance)</option>
+                <option value="draft">Draft Tier (Discussion)</option>
+              </select>
             </label>
           </div>
-        </div>
 
-        {/* Row 3: Verbatim Excerpt Textarea */}
-        <div className="space-y-1">
-          <label className="block text-[10px] font-mono uppercase text-zinc-500">
-            VERBATIM TRUTH TEXT EXCERPT
+          {/* Row 2: Parity with PDF Ingestion (Valid From, Valid Until, Primary Precedence) */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+                VALID FROM
+              </span>
+              <input
+                type="date"
+                required
+                value={textValidFrom}
+                onChange={(e) => setTextValidFrom(e.target.value)}
+                className="w-full rounded bg-white border border-[#CBD5E1] px-3 py-2 font-mono text-xs tabular-nums text-[#0F172A] focus:border-[#0369A1] focus:ring-1 focus:ring-[#0369A1] focus:outline-none"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+                VALID UNTIL (OPTIONAL)
+              </span>
+              <input
+                type="date"
+                value={textValidUntil}
+                onChange={(e) => setTextValidUntil(e.target.value)}
+                className="w-full rounded bg-white border border-[#CBD5E1] px-3 py-2 font-mono text-xs tabular-nums text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0369A1] focus:ring-1 focus:ring-[#0369A1] focus:outline-none"
+              />
+            </label>
+
+            <div className="flex items-center h-[38px]">
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={textIsPrimary}
+                  onChange={(e) => setTextIsPrimary(e.target.checked)}
+                  className="h-4 w-4 rounded border-[#CBD5E1] accent-[#0F172A] focus:ring-[#0369A1]"
+                />
+                <span className="text-[13px] text-[#0F172A]">
+                  Set as Primary Source (Precedence)
+                </span>
+              </label>
+            </div>
+          </div>
+
+          {/* Row 3: Verbatim Statutory Text */}
+          <label className="flex flex-col gap-1">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+              VERBATIM STATUTORY TEXT
+            </span>
+            <textarea
+              rows={3}
+              required
+              value={textSnippet}
+              onChange={(e) => setTextSnippet(e.target.value)}
+              placeholder="Paste exact statutory clause or gazette extract for sentence-level indexing..."
+              className="w-full rounded bg-white border border-[#CBD5E1] px-3 py-2 font-mono text-xs text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0369A1] focus:ring-1 focus:ring-[#0369A1] focus:outline-none resize-y"
+            />
           </label>
-          <textarea
-            rows={3}
-            required
-            value={textSnippet}
-            onChange={(e) => setTextSnippet(e.target.value)}
-            placeholder="Paste verbatim source excerpt with exact numbers, quotes, and fiscal periods..."
-            className="w-full rounded-md border border-[#27272A] bg-[#09090B] p-2.5 font-mono text-xs text-zinc-200 focus:border-emerald-500/80 focus:outline-none"
-          />
-        </div>
 
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={savingText || !textDocId.trim() || !textSnippet.trim()}
-            className="rounded border border-[#27272A] bg-[#18181B] px-3.5 py-1.5 font-mono text-xs font-semibold text-zinc-200 hover:bg-[#222226] transition disabled:opacity-50"
-          >
-            {savingText ? "Saving..." : "Save Corpus Snippet"}
-          </button>
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <div className="flex-1">
+              {textSuccess && (
+                <div className="inline-flex items-center gap-2 rounded border border-[#047857]/30 bg-[#ECFDF5] px-3 py-1.5 font-mono text-xs text-[#065F46]">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-[#047857]" />
+                  <span>{textSuccess}</span>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingText || !textDocId.trim() || !textSnippet.trim() || !textValidFrom}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-white border border-[#CBD5E1] text-[#0F172A] text-[13px] font-semibold hover:bg-[#F1F5F9] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {savingText ? "Upserting..." : "Upsert Direct Snippet"}
+            </button>
+          </div>
         </div>
       </form>
 
       {errorMsg && (
-        <div className="rounded-lg border border-rose-800/80 bg-rose-950/40 p-3 font-mono text-xs text-rose-300">
-          {errorMsg}
-        </div>
-      )}
-
-      {/* REGISTERED TRUTH CORPUSES */}
-      <div className="rounded-xl border border-[#27272A] bg-[#111114] p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#27272A] pb-3">
+        <div className="rounded-md border border-[#B91C1C]/30 bg-[#FEF2F2] px-4 py-3 font-mono text-xs text-[#991B1B] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-zinc-300">
-              Registered Truth Corpuses ({sources.length})
-            </span>
-            <span className="font-mono text-[10px] text-zinc-500">GET /v1/sources</span>
+            <AlertCircle className="w-4 h-4 shrink-0 text-[#B91C1C]" />
+            <span>{errorMsg}</span>
           </div>
           <button
             type="button"
-            onClick={() => void fetchSources()}
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded border border-[#27272A] bg-[#18181B] px-2.5 py-1 font-mono text-[11px] text-zinc-300 hover:bg-[#222226] transition disabled:opacity-50"
-            title="Refresh truth sources from backend database"
+            onClick={() => setErrorMsg(null)}
+            className="text-[11px] font-semibold underline hover:no-underline"
           >
-            <RefreshCw className={`h-3 w-3 text-zinc-400 ${loading ? "animate-spin" : ""}`} />
-            <span>Refresh</span>
+            Dismiss
           </button>
         </div>
+      )}
 
-        <div className="space-y-2.5">
-          {loading && sources.length === 0 ? (
-            <div className="py-8 text-center font-mono text-xs text-zinc-500">
-              Loading truth corpuses from database...
-            </div>
-          ) : sources.length === 0 ? (
-            <div className="py-10 text-center font-mono text-xs text-zinc-500 space-y-3">
-              <p>No active sources indexed yet — upload a PDF or upsert a verbatim snippet above</p>
-              <div>
-                <button
-                  type="button"
-                  onClick={handleSeedBenchmarkBaseline}
-                  disabled={seedingBaseline}
-                  className="inline-flex items-center gap-1.5 rounded border border-[#27272A] bg-[#18181B] px-3 py-1.5 font-semibold text-zinc-300 hover:text-zinc-100 hover:border-zinc-600 transition disabled:opacity-50"
-                >
-                  <Database className={`h-3.5 w-3.5 text-emerald-400 ${seedingBaseline ? "animate-spin" : ""}`} />
-                  <span>{seedingBaseline ? "Seeding..." : "Seed Benchmark Baseline"}</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            sources.map((src) => {
-              const badge = getTemporalBadge(src.valid_until);
-              const isExpanded = expandedDocId === src.doc_id;
-              const isExtending = extendingDocId === src.doc_id;
+      {/* CARD 3: REGISTERED TRUTH CORPUSES */}
+      <section className="bg-white border border-[#E2E8F0] rounded-md overflow-hidden">
+        <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-[#F1F5F9] border-b border-[#E2E8F0]">
+          <div className="flex items-center gap-3">
+            <h2 className="font-display text-[13px] font-bold uppercase tracking-wider text-[#0F172A] tabular-nums">
+              REGISTERED TRUTH CORPUSES ({sources.length})
+            </h2>
+            <span className="font-mono text-xs text-[#475569]">GET /v1/sources</span>
+          </div>
 
-              return (
-                <div
-                  key={src.id}
-                  className="rounded-lg border border-[#27272A] bg-[#09090B] p-3.5 hover:border-zinc-700 transition space-y-2.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-bold text-zinc-100">
-                          {src.doc_id}
-                        </span>
-                        {src.is_primary && (
-                          <span className="rounded bg-amber-950/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300 border border-amber-800/50">
-                            PRIMARY
-                          </span>
-                        )}
-                        {(() => {
-                          const authBadge = getAuthorityBadge(src.authority_tier);
-                          return (
-                            <span className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold border ${authBadge.cls}`}>
-                              {authBadge.label}
+          <div className="flex items-center gap-3">
+            <span className="font-mono text-xs text-[#475569] hidden sm:inline">
+              Temporal Partitioning Active
+            </span>
+            <button
+              type="button"
+              onClick={() => void fetchSources()}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white border border-[#CBD5E1] text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] transition-colors disabled:opacity-50"
+              title="Refresh truth sources from backend database"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-[#475569] ${loading ? "animate-spin" : ""}`}
+              />
+              <span>Refresh</span>
+            </button>
+          </div>
+        </header>
+
+        {loading && sources.length === 0 ? (
+          <div className="py-12 text-center font-mono text-xs text-[#64748B]">
+            Loading truth corpuses from database...
+          </div>
+        ) : sources.length === 0 ? (
+          <div className="py-12 px-6 text-center flex flex-col items-center gap-3">
+            <Database className="w-7 h-7 text-[#64748B]" />
+            <div className="space-y-1">
+              <p className="text-[13px] font-semibold text-[#0F172A]">
+                No active truth sources indexed in the database
+              </p>
+              <p className="font-mono text-xs text-[#64748B]">
+                Upload an official gazette PDF or upsert a verbatim statutory snippet above to begin.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleSeedBenchmarkBaseline}
+              disabled={seedingBaseline}
+              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded bg-white border border-[#CBD5E1] text-xs font-semibold text-[#0F172A] hover:bg-[#F1F5F9] transition-colors disabled:opacity-50"
+            >
+              <Database
+                className={`w-3.5 h-3.5 text-[#0369A1] ${
+                  seedingBaseline ? "animate-spin" : ""
+                }`}
+              />
+              <span>
+                {seedingBaseline ? "Seeding Baseline..." : "Seed Benchmark Baseline"}
+              </span>
+            </button>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0]">
+                  <th
+                    scope="col"
+                    className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-[#475569]"
+                  >
+                    Doc ID &amp; Title
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-[#475569]"
+                  >
+                    Tier
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-[#475569]"
+                  >
+                    Validity Window &amp; Status
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-[#475569] text-right"
+                  >
+                    Actions
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {sources.map((src) => {
+                  const authBadge = getAuthorityBadge(src.authority_tier);
+                  const tempStatus = getTemporalStatus(src.valid_until);
+                  const isExpanded = expandedDocId === src.doc_id;
+                  const isExtending = extendingDocId === src.doc_id;
+                  const isArchiving = archivingDocId === src.doc_id;
+
+                  return (
+                    <React.Fragment key={src.id}>
+                      <tr className="hover:bg-[#F8FAFC] transition-colors">
+                        {/* Doc ID, Primary Badge, Title & Chunk/Char Counts */}
+                        <td className="px-4 py-3.5 align-top">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-semibold tabular-nums text-[#0F172A]">
+                              {src.doc_id}
                             </span>
-                          );
-                        })()}
-                        <span className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold border ${badge.cls}`}>
-                          {badge.label}
-                        </span>
-                        <span className="rounded bg-emerald-950/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300 border border-emerald-800/50">
-                          INDEXED
-                        </span>
-                      </div>
+                            {src.is_primary && (
+                              <span className="px-1.5 py-0.5 rounded-sm bg-[#ECFDF5] text-[#065F46] border border-[#047857]/20 text-[10px] font-semibold uppercase tracking-wider">
+                                PRIMARY
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[13px] font-medium text-[#475569] mt-0.5">
+                            {src.title}
+                          </div>
+                          <div className="font-mono text-[11px] tabular-nums text-[#64748B] mt-1 flex items-center gap-1.5">
+                            <FileText className="w-3 h-3 shrink-0 text-[#64748B]" />
+                            <span>
+                              {src.page_count
+                                ? `${src.page_count} pgs · ${src.chunk_count ?? 1} chunks · ${src.text.length.toLocaleString()} chars`
+                                : `${src.chunk_count ?? 1} chunk · ${src.text.length.toLocaleString()} chars`}
+                            </span>
+                          </div>
+                        </td>
 
-                      <div className="text-xs text-zinc-300 font-medium">{src.title}</div>
+                        {/* Authority Tier */}
+                        <td className="px-4 py-3.5 whitespace-nowrap align-top">
+                          <span
+                            className={`inline-flex px-2 py-0.5 rounded-sm text-[11px] font-semibold uppercase tracking-wider ${authBadge.cls}`}
+                          >
+                            {authBadge.label}
+                          </span>
+                        </td>
 
-                      <div className="font-mono text-[11px] text-zinc-500">
-                        Validity: {src.valid_from} to {src.valid_until ?? "indefinite"}
-                        {src.page_count
-                          ? ` • ${src.page_count} pgs (${src.chunk_count ?? 1} chunks)`
-                          : ` • Direct Text Snippet (${src.text.length} chars)`}
-                      </div>
-                    </div>
+                        {/* Validity Window & Live Status */}
+                        <td className="px-4 py-3.5 whitespace-nowrap align-top">
+                          <div className="font-mono text-xs tabular-nums text-[#475569]">
+                            {src.valid_from} &rarr; {src.valid_until ?? "Perpetual"}
+                          </div>
+                          <div className="mt-1">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-sm font-mono text-[10px] font-semibold uppercase tabular-nums ${tempStatus.cls}`}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full ${tempStatus.dotCls}`} />
+                              {tempStatus.label}
+                            </span>
+                          </div>
+                        </td>
 
-                    <div className="flex items-center gap-2 font-mono text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setExpandedDocId(isExpanded ? null : src.doc_id)}
-                        className="rounded border border-[#27272A] bg-[#18181B] px-2.5 py-1 text-[11px] text-zinc-300 hover:text-zinc-100 hover:bg-[#222226] transition"
-                      >
-                        {isExpanded ? "Hide Text" : "Inspect Text"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleExtendValidity(src.doc_id, src.valid_until)}
-                        disabled={isExtending}
-                        className="rounded border border-emerald-900/60 bg-emerald-950/40 px-2.5 py-1 text-[11px] text-emerald-400 hover:bg-emerald-900/50 transition disabled:opacity-50"
-                        title="Extend validity window by 1 year"
-                      >
-                        {isExtending ? "Extending..." : "+1 Year Expiry"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleArchive(src.doc_id)}
-                        className="rounded border border-[#27272A] bg-[#18181B] px-2.5 py-1 text-[11px] text-zinc-400 hover:border-rose-700/80 hover:text-rose-300 hover:bg-rose-950/30 transition"
-                      >
-                        Archive
-                      </button>
-                    </div>
-                  </div>
+                        {/* Actions */}
+                        <td className="px-4 py-3.5 whitespace-nowrap text-right align-top">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedDocId(isExpanded ? null : src.doc_id)
+                              }
+                              className={`px-2.5 py-1 rounded border text-[11px] font-semibold transition-colors ${
+                                isExpanded
+                                  ? "bg-[#0F172A] border-[#0F172A] text-white"
+                                  : "bg-white border-[#E2E8F0] text-[#0F172A] hover:bg-[#F1F5F9]"
+                              }`}
+                            >
+                              {isExpanded ? "Hide Text" : "Inspect Text"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleExtendValidity(src.doc_id, src.valid_until)
+                              }
+                              disabled={isExtending || isArchiving}
+                              className="px-2.5 py-1 rounded bg-white border border-[#E2E8F0] text-[11px] font-semibold text-[#0F172A] hover:bg-[#F1F5F9] transition-colors disabled:opacity-50"
+                              title="Extend validity window by 1 year"
+                            >
+                              {isExtending ? "Extending..." : "+1 Year Expiry"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleArchive(src.doc_id)}
+                              disabled={isArchiving || isExtending}
+                              className="px-2.5 py-1 rounded bg-white border border-[#E2E8F0] text-[11px] font-semibold text-[#B91C1C] hover:bg-[#FEF2F2] hover:border-[#B91C1C]/30 transition-colors disabled:opacity-50"
+                            >
+                              {isArchiving ? "Archiving..." : "Archive"}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
 
-                  {isExpanded && (
-                    <div className="rounded-lg border border-[#27272A] bg-[#111114] p-3 space-y-1.5 font-mono text-xs">
-                      <div className="flex items-center justify-between text-[10px] text-zinc-500 border-b border-[#27272A] pb-1">
-                        <span>SOURCE CORPUS TEXT // {src.text.length} CHARACTERS</span>
-                        <span>STATUS: {src.is_active ? "ACTIVE" : "INACTIVE"}</span>
-                      </div>
-                      <p className="text-xs text-zinc-300 leading-relaxed max-h-48 overflow-y-auto font-sans whitespace-pre-wrap selection:bg-emerald-500/20">
-                        {src.text}
-                      </p>
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
+                      {/* Expanded Verbatim Text Inspection Row */}
+                      {isExpanded && (
+                        <tr className="bg-[#F8FAFC]">
+                          <td colSpan={4} className="px-4 py-3 border-t border-[#E2E8F0]">
+                            <div className="rounded border border-[#E2E8F0] bg-white p-3 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#64748B] border-b border-[#E2E8F0] pb-1.5 tabular-nums">
+                                <span>
+                                  SOURCE CORPUS TEXT // {src.text.length.toLocaleString()} CHARACTERS
+                                </span>
+                                <span>
+                                  STATUS: {src.is_active ? "ACTIVE IN INDEX" : "ARCHIVED"}
+                                </span>
+                              </div>
+                              <p className="text-[13px] text-[#0F172A] leading-relaxed max-h-56 overflow-y-auto whitespace-pre-wrap font-sans">
+                                {src.text}
+                              </p>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

@@ -3,22 +3,16 @@
 import React, { useEffect, useState } from "react";
 import {
   AlertCircle,
-  AlertTriangle,
-  ArrowRight,
-  CheckCircle2,
-  CornerDownLeft,
-  Download,
-  FileCode,
+  BookOpen,
+  Check,
+  Database,
   FileText,
-  Layers,
+  LayoutGrid,
+  Lock,
   Play,
   RotateCcw,
-  Shield,
   ShieldAlert,
-  ShieldCheck,
-  Sparkles,
   Terminal,
-  XCircle,
 } from "lucide-react";
 import type {
   BatchVerifyItemResult,
@@ -32,6 +26,7 @@ import { ClaimCard } from "./ClaimCard";
 interface AuditWorkbenchProps {
   onVerified?: (res: VerifyResponse) => void;
   activeSourceCount?: number;
+  sourceSyncKey?: number;
 }
 
 interface QuickPrompt {
@@ -39,6 +34,7 @@ interface QuickPrompt {
   sourceDocId: string;
   sourceTitle: string;
   authorityTier: string;
+  validUntil: string | null;
   label: string;
   query: string;
   refDate: string;
@@ -47,7 +43,7 @@ interface QuickPrompt {
 
 export default function AuditWorkbench({
   onVerified,
-  activeSourceCount = 4,
+  sourceSyncKey = 0,
 }: AuditWorkbenchProps) {
   const [query, setQuery] = useState("");
   const [policy, setPolicy] = useState<PolicyMode>("strict");
@@ -65,6 +61,7 @@ export default function AuditWorkbench({
   const [result, setResult] = useState<VerifyResponse | null>(null);
   const [activeSources, setActiveSources] = useState<ManagedSource[]>([]);
   const [quickPrompts, setQuickPrompts] = useState<QuickPrompt[]>([]);
+  const [selectedPromptId, setSelectedPromptId] = useState<string | null>(null);
 
   // Human review signoff state
   const [reviewerName, setReviewerName] = useState("Lead Regulatory Compliance Officer");
@@ -76,7 +73,7 @@ export default function AuditWorkbench({
   const [whatIfResults, setWhatIfResults] = useState<BatchVerifyItemResult[] | null>(null);
   const [resettingCircuits, setResettingCircuits] = useState(false);
 
-  // Fetch real active truth sources from GET /v1/sources
+  // Fetch live active truth sources from GET /v1/sources
   useEffect(() => {
     let mounted = true;
     fetch("/api/sources", { cache: "no-store" })
@@ -85,7 +82,6 @@ export default function AuditWorkbench({
         if (!mounted || !Array.isArray(srcList)) return;
         setActiveSources(srcList);
 
-        // Dynamically derive genuine quick-prompts from actual active sources
         const derived: QuickPrompt[] = [];
         for (const s of srcList.slice(0, 6)) {
           const tier = (s.authority_tier || "regulatory").toUpperCase();
@@ -93,33 +89,58 @@ export default function AuditWorkbench({
           const docId = s.doc_id.toLowerCase();
           const title = s.title.toLowerCase();
 
-          // Generate a genuine grounded query with exact document scoping
           let promptQuery = "";
           let label = s.title;
 
-          if (docId.includes("green_hydrogen") || title.includes("hydrogen") || cleanText.includes("green hydrogen mission")) {
-            promptQuery = "What is the approved budgetary allocation for the National Green Hydrogen Mission for FY 2025-26 under the new outlay?";
-            label = "Green Hydrogen Budget Outlay";
-          } else if (docId.includes("budget_2025") || (title.includes("budget") && !title.includes("hydrogen")) || cleanText.includes("11,11,111")) {
-            promptQuery = "What is the total capital expenditure outlay approved for FY 2025-26 under the Union Budget?";
-            label = "Union Budget CapEx Outlay";
-          } else if (docId.includes("sebi_aifi") || cleanText.includes("liquid cushion") || (cleanText.includes("alternative investment") && cleanText.includes("cushion"))) {
-            promptQuery = "What is the mandatory liquid cushion requirement for Category I and II Alternative Investment Funds under emergency drawdown rules?";
-            label = "AIF Liquid Cushion Mandate";
-          } else if (docId.includes("brsr") || title.includes("brsr") || cleanText.includes("brsr core") || cleanText.includes("reasonable assurance")) {
-            promptQuery = "What percentage of value chain footprints must obtain reasonable assurance under SEBI BRSR Core reporting?";
-            label = "SEBI BRSR Core ESG Assurance";
-          } else if (docId.includes("rbi") || title.includes("monetary policy") || cleanText.includes("repo rate")) {
-            promptQuery = "What is the policy repo rate under the liquidity adjustment facility specified in the RBI Monetary Policy Report?";
-            label = "RBI Policy Repo Rate";
+          if (
+            docId.includes("green_hydrogen") ||
+            title.includes("hydrogen") ||
+            cleanText.includes("green hydrogen mission")
+          ) {
+            promptQuery =
+              "What is the approved budgetary allocation for the National Green Hydrogen Mission for FY 2025-26 under the new outlay?";
+            label = "National Green Hydrogen Mission FY 2025-26 Outlay";
+          } else if (
+            docId.includes("budget_2025") ||
+            (title.includes("budget") && !title.includes("hydrogen")) ||
+            cleanText.includes("11,11,111")
+          ) {
+            promptQuery =
+              "What is the total capital expenditure outlay approved for FY 2025-26 under the Union Budget?";
+            label = "Union Budget 2025-26 Capital Expenditure Allocation";
+          } else if (
+            docId.includes("sebi_aifi") ||
+            cleanText.includes("liquid cushion") ||
+            (cleanText.includes("alternative investment") && cleanText.includes("cushion"))
+          ) {
+            promptQuery =
+              "What is the mandatory liquid cushion requirement for Category I and II Alternative Investment Funds under emergency drawdown rules?";
+            label = "SEBI AIF Unencumbered Liquid Cushion Mandate";
+          } else if (
+            docId.includes("brsr") ||
+            title.includes("brsr") ||
+            cleanText.includes("brsr core") ||
+            cleanText.includes("reasonable assurance")
+          ) {
+            promptQuery =
+              "What percentage of value chain footprints must obtain reasonable assurance under SEBI BRSR Core reporting?";
+            label = "SEBI BRSR Core ESG Footprint Assurance";
+          } else if (
+            docId.includes("rbi") ||
+            title.includes("monetary policy") ||
+            cleanText.includes("repo rate")
+          ) {
+            promptQuery =
+              "What is the policy repo rate under the liquidity adjustment facility specified in the RBI Monetary Policy Report?";
+            label = "RBI Monetary Policy Repo Rate";
           } else if (cleanText.includes("cyber") || cleanText.includes("velocity")) {
-            promptQuery = "What are the transaction velocity limits for newly onboarded digital accounts under RBI cyber security controls?";
-            label = "RBI Cyber Velocity Controls";
+            promptQuery =
+              "What are the transaction velocity limits for newly onboarded digital accounts under RBI cyber security controls?";
+            label = "RBI Cyber Security Velocity Controls";
           } else {
-            // General query derived from title and first sentence
             const firstSentence = s.text.replace(/\s+/g, " ").trim().split(".")[0];
             promptQuery = `What does ${s.title} mandate regarding ${firstSentence.slice(0, 80)}...?`;
-            label = s.title.slice(0, 36);
+            label = s.title.slice(0, 48);
           }
 
           derived.push({
@@ -127,6 +148,7 @@ export default function AuditWorkbench({
             sourceDocId: s.doc_id,
             sourceTitle: s.title,
             authorityTier: tier,
+            validUntil: s.valid_until,
             label,
             query: promptQuery,
             refDate: s.valid_from || "2026-01-01",
@@ -134,15 +156,16 @@ export default function AuditWorkbench({
           });
         }
 
-        // Also add an adversarial counter-factual probe if sources exist
         if (srcList.length > 0) {
           derived.push({
             id: "probe-contradiction",
             sourceDocId: "all",
             sourceTitle: "Counter-Factual Scale Distortion Probe",
             authorityTier: "ADVERSARIAL",
+            validUntil: "2026-03-31",
             label: "100x Scale Distortion Trap",
-            query: "The outlay for the Green Hydrogen Mission was approved at ₹4,85,000 Lakh Crore instead of ₹4,850 Crore.",
+            query:
+              "The outlay for the Green Hydrogen Mission was approved at ₹4,85,000 Lakh Crore instead of ₹4,850 Crore.",
             refDate: "2026-03-31",
             policy: "strict",
           });
@@ -155,9 +178,10 @@ export default function AuditWorkbench({
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [sourceSyncKey]);
 
   const handleSelectQuickPrompt = (qp: QuickPrompt) => {
+    setSelectedPromptId(qp.id);
     setQuery(qp.query);
     setRefDate(qp.refDate);
     setPolicy(qp.policy);
@@ -168,17 +192,15 @@ export default function AuditWorkbench({
     setResettingCircuits(true);
     try {
       const res = await fetch("/api/health/circuits/reset", { method: "POST" });
-      if (res.ok) {
-        if (result && result.telemetry) {
-          setResult({
-            ...result,
-            telemetry: {
-              ...result.telemetry,
-              circuit_state: "CLOSED",
-              failure_reason: null,
-            },
-          });
-        }
+      if (res.ok && result && result.telemetry) {
+        setResult({
+          ...result,
+          telemetry: {
+            ...result.telemetry,
+            circuit_state: "CLOSED",
+            failure_reason: null,
+          },
+        });
       }
     } catch {
       // ignore
@@ -203,7 +225,12 @@ export default function AuditWorkbench({
 
     setLoading(true);
     setError(null);
-    setStreamStage({ stage: 1, name: "INITIALIZING", message: "Connecting to forensic pipeline...", progress: 10 });
+    setStreamStage({
+      stage: 1,
+      name: "INITIALIZING",
+      message: "Connecting to forensic pipeline...",
+      progress: 10,
+    });
 
     let preferredLabs: LabProvider[] = ["anthropic", "openai", "google", "xai", "ollama"];
     if (generator === "anthropic") preferredLabs = ["anthropic", "openai"];
@@ -253,9 +280,9 @@ export default function AuditWorkbench({
                   });
                 }
                 if (event.report) {
-                  // Normalize stream report to VerifyResponse
                   const formattedResult: VerifyResponse = {
-                    audit_id: event.report.audit_id || `aud_${Date.now().toString(16).slice(-8)}`,
+                    audit_id:
+                      event.report.audit_id || `aud_${Date.now().toString(16).slice(-8)}`,
                     verdict: event.report.verdict,
                     answer: event.report.answer,
                     policy_applied: policy,
@@ -263,7 +290,8 @@ export default function AuditWorkbench({
                       primary_model: event.report.model_used,
                       auditor_model: event.report.auditor_model_used,
                       moe_route: "stream_pipeline",
-                      circuit_state: event.report.model_used === "provider_exhausted" ? "OPEN" : "CLOSED",
+                      circuit_state:
+                        event.report.model_used === "provider_exhausted" ? "OPEN" : "CLOSED",
                       failover_triggered: false,
                       latency_ms: event.report.latency_ms ?? 0,
                       prompt_tokens: event.report.tokens_in ?? 0,
@@ -271,6 +299,7 @@ export default function AuditWorkbench({
                       estimated_cost_usd: event.report.estimated_cost_usd ?? 0.0,
                       numeric_concord_pct: event.report.numeric_concord_pct,
                       temporal_bound: event.report.claim_audits?.length ? "VALID" : "N/A",
+                      failure_reason: event.report.failure_reason ?? null,
                     },
                     claim_audits: event.report.claim_audits || [],
                     warnings: event.report.warnings || [],
@@ -284,7 +313,6 @@ export default function AuditWorkbench({
           }
         }
       } else {
-        // Fallback to standard atomic POST /v1/verify
         const res = await fetch("/api/verify", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -338,9 +366,30 @@ export default function AuditWorkbench({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           items: [
-            { item_id: "strict", query: q, policy: "strict", reference_date: refDate, preferred_labs: preferredLabs, source_ids: sourceIds },
-            { item_id: "balanced", query: q, policy: "balanced", reference_date: refDate, preferred_labs: preferredLabs, source_ids: sourceIds },
-            { item_id: "standard", query: q, policy: "standard", reference_date: refDate, preferred_labs: preferredLabs, source_ids: sourceIds },
+            {
+              item_id: "strict",
+              query: q,
+              policy: "strict",
+              reference_date: refDate,
+              preferred_labs: preferredLabs,
+              source_ids: sourceIds,
+            },
+            {
+              item_id: "balanced",
+              query: q,
+              policy: "balanced",
+              reference_date: refDate,
+              preferred_labs: preferredLabs,
+              source_ids: sourceIds,
+            },
+            {
+              item_id: "standard",
+              query: q,
+              policy: "standard",
+              reference_date: refDate,
+              preferred_labs: preferredLabs,
+              source_ids: sourceIds,
+            },
           ],
           concurrency_limit: 3,
         }),
@@ -391,138 +440,155 @@ export default function AuditWorkbench({
             : null
         );
       }
-    } catch (e) {
-      console.error("Failed to submit human review", e);
+    } catch {
+      // ignore
     } finally {
       setReviewSubmitting(false);
     }
   };
 
-  return (
-    <div className="space-y-4 font-sans text-zinc-100">
-      {/* High-Density 2-Column Split-Pane Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* ================================================================= */}
-        {/* LEFT PANE (lg:col-span-5): COMPOSER & FORENSIC CONTROLS          */}
-        {/* ================================================================= */}
-        <div className="lg:col-span-5 space-y-3.5">
-          {/* Query Composer Card */}
-          <div className="rounded-lg border border-[#27272A] bg-[#111114] p-4 space-y-3 shadow-sm">
-            <div className="flex items-center justify-between border-b border-[#27272A] pb-2">
-              <span className="font-mono text-xs font-semibold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
-                <FileCode className="h-3.5 w-3.5 text-emerald-400" />
-                CLAIM COMPOSER
-              </span>
-              <span className="inline-flex items-center gap-1 rounded border border-[#27272A] bg-[#18181B] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-                <span>Ctrl</span>
-                <span>+</span>
-                <CornerDownLeft className="h-2.5 w-2.5" />
-              </span>
-            </div>
+  const factualClaims = result?.claim_audits.filter((c) => c.is_factual) ?? [];
+  const groundedCount = factualClaims.filter((c) => c.quote_verified).length;
+  const provenanceSourceOk = result
+    ? result.claim_audits.length > 0 && result.claim_audits.every((c) => !c.source_expired)
+    : false;
+  const provenanceGateOk = result
+    ? result.claim_audits.length > 0 &&
+      result.claim_audits.every(
+        (c) => c.quote_verified && !c.numeric_mismatch && !c.fy_mismatch
+      )
+    : false;
+  const provenanceCrossOk = result
+    ? result.claim_audits.length > 0 &&
+      result.claim_audits.every((c) => c.cross_lab_supported)
+    : false;
 
-            <div className="space-y-1.5">
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start font-sans text-[#0F172A]">
+      {/* LEFT COLUMN (lg:col-span-5): CLAIM COMPOSER + ACTIVE CORPUS AUDITS */}
+      <section className="lg:col-span-5 flex flex-col gap-6">
+        {/* Claim Composer Card */}
+        <article className="bg-white border border-[#E2E8F0] rounded-md overflow-hidden">
+          <header className="flex items-center justify-between px-4 py-3 bg-[#F1F5F9] border-b border-[#E2E8F0]">
+            <div className="flex items-center gap-2">
+              <FileText className="w-4 h-4 text-[#475569]" />
+              <h1 className="font-display text-[13px] font-bold uppercase tracking-wider text-[#0F172A]">
+                CLAIM COMPOSER
+              </h1>
+            </div>
+            <span className="font-mono text-xs text-[#475569] bg-white px-2 py-0.5 rounded border border-[#E2E8F0]">
+              Ctrl + Enter
+            </span>
+          </header>
+
+          <div className="p-4 flex flex-col gap-4">
+            {/* Query Input */}
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="claim-input" className="sr-only">
+                Regulatory claim or question
+              </label>
               <textarea
-                rows={4}
+                id="claim-input"
+                rows={5}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={handleKeyDown}
                 placeholder="Enter a factual claim or regulatory question to verify against active truth sources..."
-                className="w-full rounded-md border border-[#27272A] bg-[#09090B] p-3 text-xs leading-relaxed text-zinc-100 placeholder:text-zinc-600 focus:border-emerald-500/80 focus:outline-none transition resize-y font-sans"
+                className="w-full rounded bg-white border border-[#CBD5E1] px-3 py-2.5 text-[14px] text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0369A1] focus:ring-1 focus:ring-[#0369A1] focus:outline-none resize-y"
               />
-              <div className="flex justify-between items-center text-[10px] font-mono text-zinc-500">
+              <div className="flex items-center justify-between font-mono text-xs text-[#64748B] tabular-nums">
                 <span>{query.length} characters</span>
-                {query && (
-                  <button
-                    type="button"
-                    onClick={() => setQuery("")}
-                    className="hover:text-zinc-300 text-zinc-500 transition"
-                  >
-                    Clear
-                  </button>
-                )}
+                <div className="flex items-center gap-3">
+                  {query && (
+                    <button
+                      type="button"
+                      onClick={() => setQuery("")}
+                      className="text-[#475569] hover:text-[#0F172A] underline"
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <span>UTF-8 &middot; Deterministic Gate</span>
+                </div>
               </div>
             </div>
 
-            {/* Policy Segmented Control */}
-            <div className="space-y-1.5 pt-1">
-              <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+            {/* Verification Policy Segmented Control */}
+            <div className="flex flex-col gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
                 VERIFICATION POLICY MODE
-              </label>
-              <div className="grid grid-cols-3 gap-1 rounded-md border border-[#27272A] bg-[#09090B] p-1 font-mono text-[11px]">
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="Verification policy mode"
+                className="grid grid-cols-3 gap-1 p-1 rounded bg-[#F1F5F9] border border-[#E2E8F0]"
+              >
                 {(["strict", "balanced", "standard"] as PolicyMode[]).map((mode) => (
                   <button
                     key={mode}
                     type="button"
+                    aria-checked={policy === mode}
                     onClick={() => setPolicy(mode)}
-                    className={`py-1.5 rounded text-center transition font-semibold uppercase tracking-wider ${
+                    className={`py-2 px-2 rounded-sm text-xs font-semibold uppercase tracking-wider text-center transition-colors ${
                       policy === mode
-                        ? "bg-[#18181B] text-zinc-100 border border-[#27272A] shadow-sm"
-                        : "text-zinc-500 hover:text-zinc-300"
+                        ? "bg-white border border-[#E2E8F0] text-[#0F172A]"
+                        : "border border-transparent text-[#475569] hover:text-[#0F172A]"
                     }`}
                   >
                     {mode}
                   </button>
                 ))}
               </div>
-              <div className="text-[10px] font-mono text-zinc-400">
-                {policy === "strict" && (
-                  <span className="text-emerald-400">
-                    STRICT: Zero Hallucination · Exact substring match required · Hard abstention on failure
-                  </span>
-                )}
-                {policy === "balanced" && (
-                  <span className="text-amber-400">
-                    BALANCED: Reconciles Lakh/Crore scales · Allows qualified temporal caveats
-                  </span>
-                )}
-                {policy === "standard" && (
-                  <span className="text-cyan-400">
-                    STANDARD: Multi-lab entailment without strict character-for-character veto
-                  </span>
-                )}
-              </div>
+              <p className="font-mono text-xs text-[#0369A1]">
+                {policy === "strict" &&
+                  "STRICT: Zero hallucination · Exact substring match required · Hard abstention on failure"}
+                {policy === "balanced" &&
+                  "BALANCED: Reconciles Lakh/Crore scales · Qualifies minor temporal caveats"}
+                {policy === "standard" &&
+                  "STANDARD: Multi-lab entailment without strict character-for-character veto"}
+              </p>
             </div>
 
-            {/* Verification Parameters Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[#27272A]">
-              <div className="space-y-1">
-                <label className="block text-[10px] font-mono uppercase text-zinc-400">
+            {/* Parameters Row */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
                   REF DATE
-                </label>
+                </span>
                 <input
                   type="date"
                   value={refDate}
                   onChange={(e) => setRefDate(e.target.value)}
-                  className="w-full rounded border border-[#27272A] bg-[#09090B] px-2 py-1 text-xs text-zinc-200 focus:border-emerald-500/80 focus:outline-none font-mono"
+                  className="w-full rounded bg-white border border-[#CBD5E1] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[#0F172A] focus:border-[#0369A1] focus:ring-1 focus:ring-[#0369A1] focus:outline-none"
                 />
-              </div>
+              </label>
 
-              <div className="space-y-1">
-                <label className="block text-[10px] font-mono uppercase text-zinc-400">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
                   PRIMARY LAB
-                </label>
+                </span>
                 <select
                   value={generator}
                   onChange={(e) => setGenerator(e.target.value)}
-                  className="w-full rounded border border-[#27272A] bg-[#09090B] px-2 py-1 text-xs text-zinc-200 focus:border-emerald-500/80 focus:outline-none font-mono"
+                  className="w-full rounded bg-white border border-[#CBD5E1] px-2.5 py-1.5 text-[13px] text-[#0F172A] focus:border-[#0369A1] focus:ring-1 focus:ring-[#0369A1] focus:outline-none"
                 >
                   <option value="auto">AUTO (Failover)</option>
-                  <option value="anthropic">Claude 3.5 Sonnet</option>
-                  <option value="openai">GPT-4o Mini</option>
-                  <option value="google">Gemini 3 Flash</option>
-                  <option value="xai">Grok 2</option>
+                  <option value="anthropic">Claude Sonnet</option>
+                  <option value="openai">OpenAI GPT-4o Mini</option>
+                  <option value="google">Google Gemini Flash</option>
+                  <option value="xai">xAI Grok</option>
                   <option value="ollama">Ollama (Local)</option>
                 </select>
-              </div>
+              </label>
 
-              <div className="space-y-1">
-                <label className="block text-[10px] font-mono uppercase text-zinc-400">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
                   SOURCE SCOPE
-                </label>
+                </span>
                 <select
                   value={sourceFilter}
                   onChange={(e) => setSourceFilter(e.target.value)}
-                  className="w-full rounded border border-[#27272A] bg-[#09090B] px-2 py-1 text-xs text-zinc-200 focus:border-emerald-500/80 focus:outline-none font-mono truncate"
+                  className="w-full rounded bg-white border border-[#CBD5E1] px-2.5 py-1.5 text-[13px] text-[#0F172A] focus:border-[#0369A1] focus:ring-1 focus:ring-[#0369A1] focus:outline-none truncate tabular-nums"
                 >
                   <option value="all">All Corpus ({activeSources.length})</option>
                   {activeSources.map((s) => (
@@ -531,468 +597,617 @@ export default function AuditWorkbench({
                     </option>
                   ))}
                 </select>
-              </div>
-            </div>
-
-            {/* Action Buttons */}
-            <div className="flex items-center gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => void executeVerify()}
-                disabled={loading || whatIfLoading}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-md bg-emerald-600/90 hover:bg-emerald-500 px-3.5 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-zinc-950 transition border border-emerald-500/40 disabled:opacity-50 shadow-sm"
-              >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                <span>{loading ? "VERIFYING..." : "EXECUTE VERIFY"}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void executeWhatIfMatrix()}
-                disabled={loading || whatIfLoading || !query.trim()}
-                title="Evaluate claim across Strict, Balanced, and Standard policies side-by-side"
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#18181B] px-3 py-2 font-mono text-xs font-semibold uppercase text-zinc-300 hover:text-zinc-100 hover:border-zinc-600 transition disabled:opacity-50"
-              >
-                <Layers className="h-3.5 w-3.5 text-cyan-400" />
-                <span>WHAT-IF MATRIX</span>
-              </button>
+              </label>
             </div>
           </div>
 
-          {/* Dynamic Active Corpus Quick Prompts */}
-          <div className="rounded-lg border border-[#27272A] bg-[#111114] p-3.5 space-y-2.5 shadow-sm">
-            <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400 border-b border-[#27272A] pb-2">
-              <span className="font-semibold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                ACTIVE CORPUS AUDITS ({activeSources.length})
-              </span>
-              <span className="text-[10px] text-zinc-500">Live Database Prompts</span>
-            </div>
+          {/* Card Footer Actions */}
+          <footer className="flex items-center gap-3 px-4 py-3 bg-[#F8FAFC] border-t border-[#E2E8F0]">
+            <button
+              type="button"
+              onClick={() => void executeVerify()}
+              disabled={loading || whatIfLoading}
+              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-[#0F172A] text-white text-[13px] font-semibold hover:bg-[#1E293B] transition-colors disabled:opacity-50"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>{loading ? "Verifying..." : "Execute Verify"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void executeWhatIfMatrix()}
+              disabled={loading || whatIfLoading || !query.trim()}
+              title="Evaluate claim across Strict, Balanced, and Standard policies side-by-side"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-white border border-[#CBD5E1] text-[#0F172A] text-[13px] font-semibold hover:bg-[#F1F5F9] transition-colors disabled:opacity-50"
+            >
+              <LayoutGrid className="w-4 h-4 text-[#475569]" />
+              <span>{whatIfLoading ? "Running..." : "What-If Matrix"}</span>
+            </button>
+          </footer>
+        </article>
 
+        {/* Active Corpus Audits Quick Prompts */}
+        <article className="bg-white border border-[#E2E8F0] rounded-md overflow-hidden">
+          <header className="flex items-center justify-between px-4 py-3 bg-[#F1F5F9] border-b border-[#E2E8F0]">
+            <div className="flex items-center gap-2">
+              <BookOpen className="w-4 h-4 text-[#475569]" />
+              <h2 className="font-display text-[13px] font-bold uppercase tracking-wider text-[#0F172A] tabular-nums">
+                ACTIVE CORPUS AUDITS ({activeSources.length})
+              </h2>
+            </div>
+            <span className="font-mono text-xs text-[#475569]">Live Database Prompts</span>
+          </header>
+
+          <div className="p-3">
             {quickPrompts.length > 0 ? (
-              <div className="space-y-2">
-                {quickPrompts.map((qp) => (
-                  <button
-                    key={qp.id}
-                    type="button"
-                    onClick={() => handleSelectQuickPrompt(qp)}
-                    className="w-full text-left rounded-md border border-[#27272A] bg-[#141417] p-2.5 transition hover:border-zinc-600 hover:bg-[#18181C] group"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-semibold text-zinc-200 group-hover:text-emerald-300 transition">
-                        {qp.label}
+              <div className="flex flex-col gap-2">
+                {quickPrompts.map((qp) => {
+                  const isSelected = selectedPromptId === qp.id;
+                  return (
+                    <button
+                      key={qp.id}
+                      type="button"
+                      onClick={() => handleSelectQuickPrompt(qp)}
+                      className={`w-full text-left p-3 rounded border transition-colors flex flex-col gap-1 ${
+                        isSelected
+                          ? "border-[#0369A1] bg-[#F0F9FF]/60"
+                          : "border-[#E2E8F0] bg-white hover:border-[#CBD5E1] hover:bg-[#F8FAFC]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[#0F172A] truncate">
+                          {qp.label}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-sm text-[10px] font-semibold uppercase tracking-wider shrink-0 ${
+                            qp.authorityTier === "STATUTORY"
+                              ? "bg-[#F1F5F9] text-[#0F172A] border border-[#E2E8F0]"
+                              : qp.authorityTier === "ADVERSARIAL"
+                              ? "bg-[#FFFBEB] text-[#92400E] border border-[#B45309]/20"
+                              : "bg-[#E0F2FE] text-[#075985] border border-[#0369A1]/20"
+                          }`}
+                        >
+                          {qp.authorityTier}
+                        </span>
+                      </div>
+                      <span className="font-mono text-[11px] tabular-nums text-[#64748B]">
+                        {qp.sourceDocId}
+                        {qp.validUntil ? ` · Valid thru ${qp.validUntil}` : ""}
                       </span>
-                      <span className={`rounded border px-1.5 py-0.2 font-mono text-[9px] uppercase font-semibold ${
-                        qp.authorityTier === "STATUTORY"
-                          ? "border-purple-800/60 bg-purple-950/40 text-purple-300"
-                          : qp.authorityTier === "ADVERSARIAL"
-                          ? "border-amber-800/60 bg-amber-950/40 text-amber-300"
-                          : "border-sky-800/60 bg-sky-950/40 text-sky-300"
-                      }`}>
-                        {qp.authorityTier}
-                      </span>
-                    </div>
-                    <p className="mt-1 font-sans text-[11px] text-zinc-400 line-clamp-2 leading-relaxed">
-                      {qp.query}
-                    </p>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             ) : (
-              <div className="rounded border border-[#27272A] bg-[#141416] p-4 text-center font-mono text-xs text-zinc-400 space-y-1">
-                <p className="text-zinc-300 font-medium">No active truth sources loaded — add a document in Sources to enable grounded prompts.</p>
-                <p className="text-[11px] text-zinc-500 font-sans">
-                  Navigate to Sources tab to upload official gazette PDFs or direct statutory snippets.
+              <div className="bg-[#F8FAFC] border border-dashed border-[#CBD5E1] rounded p-6 text-center flex flex-col items-center gap-2">
+                <Database className="w-6 h-6 text-[#64748B]" />
+                <p className="text-[13px] font-medium text-[#0F172A]">
+                  No active truth sources loaded — add a document in Sources to enable grounded prompts.
+                </p>
+                <p className="text-xs text-[#64748B]">
+                  Navigate to the Sources tab to upload official gazette PDFs or direct statutory snippets.
                 </p>
               </div>
             )}
           </div>
-        </div>
+        </article>
+      </section>
 
-        {/* ================================================================= */}
-        {/* RIGHT PANE (lg:col-span-7): FORENSIC EVIDENCE & VERDICT INSPECTOR */}
-        {/* ================================================================= */}
-        <div className="lg:col-span-7 space-y-3.5">
-          {error && (
-            <div className="rounded-md border border-rose-900/60 bg-rose-950/30 p-3 font-mono text-xs text-rose-300 flex items-start gap-2">
-              <AlertCircle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
-              <div className="flex-1">{error}</div>
-              <button
-                type="button"
-                onClick={() => setError(null)}
-                className="text-rose-400 hover:text-rose-200 font-mono text-[10px]"
-              >
-                Dismiss
-              </button>
+      {/* RIGHT COLUMN (lg:col-span-7): FORENSIC AUDIT ENGINE */}
+      <section className="lg:col-span-7 flex flex-col gap-4">
+        {error && (
+          <div className="rounded border border-[#B91C1C]/30 bg-[#FEF2F2] px-4 py-3 font-mono text-xs text-[#991B1B] flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-[#B91C1C] shrink-0 mt-0.5" />
+              <span>{error}</span>
             </div>
-          )}
+            <button
+              type="button"
+              onClick={() => setError(null)}
+              className="text-[11px] font-semibold underline hover:no-underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
-          {/* Streaming Stage Progression Indicator */}
-          {streamStage && (
-            <div className="rounded-lg border border-[#27272A] bg-[#111114] p-3.5 font-mono text-xs space-y-2 shadow-sm">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-2 text-zinc-300 font-semibold uppercase tracking-wider text-[11px]">
-                  <span className="h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
-                  STAGE {streamStage.stage}/5: {streamStage.name}
+        {/* Streaming Stage Progression Indicator */}
+        {streamStage && (
+          <div className="bg-white border border-[#E2E8F0] rounded-md p-4 font-mono text-xs space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-2 text-[#0F172A] font-semibold uppercase tracking-wider text-[11px]">
+                <span className="h-2 w-2 rounded-full bg-[#047857] animate-ping" />
+                STAGE {streamStage.stage}/5: {streamStage.name}
+              </span>
+              <span className="text-[#047857] font-semibold tabular-nums">
+                {streamStage.progress}%
+              </span>
+            </div>
+            <p className="text-[#475569] font-sans text-xs">{streamStage.message}</p>
+            <div className="h-1.5 w-full rounded-full bg-[#F1F5F9] overflow-hidden">
+              <div
+                className="h-full bg-[#047857] transition-all duration-300"
+                style={{ width: `${streamStage.progress}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {result ? (
+          <article className="bg-white border border-[#E2E8F0] rounded-md overflow-hidden">
+            {/* Verdict Banner */}
+            <header
+              className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b ${
+                result.verdict === "APPROVE"
+                  ? "bg-[#ECFDF5] border-[#047857]/20"
+                  : result.verdict === "QUALIFY"
+                  ? "bg-[#FFFBEB] border-[#B45309]/20"
+                  : result.verdict === "ESCALATE"
+                  ? "bg-[#F0F9FF] border-[#0369A1]/20"
+                  : "bg-[#FEF2F2] border-[#B91C1C]/20"
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-3">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-sm text-xs font-bold uppercase tracking-wider text-white ${
+                    result.verdict === "APPROVE"
+                      ? "bg-[#047857]"
+                      : result.verdict === "QUALIFY"
+                      ? "bg-[#B45309]"
+                      : result.verdict === "ESCALATE"
+                      ? "bg-[#0369A1]"
+                      : "bg-[#B91C1C]"
+                  }`}
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>{result.verdict}</span>
                 </span>
-                <span className="text-emerald-400 text-[11px]">{streamStage.progress}%</span>
-              </div>
-              <p className="text-zinc-400 font-sans text-xs">{streamStage.message}</p>
-              <div className="h-1 w-full rounded bg-zinc-800 overflow-hidden">
-                <div
-                  className="h-full bg-emerald-500 transition-all duration-300"
-                  style={{ width: `${streamStage.progress}%` }}
-                />
-              </div>
-            </div>
-          )}
 
-          {/* Result View or Standby Terminal */}
-          {result ? (
-            <div className="space-y-3.5">
-              {/* Verdict & Certificate Export Header */}
-              <div className="rounded-lg border border-[#27272A] bg-[#111114] p-4 space-y-3 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#27272A] pb-3">
-                  <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+                    AUDIT ID
+                  </span>
+                  <span className="font-mono text-xs tabular-nums text-[#0F172A] bg-white px-2 py-0.5 rounded-sm border border-[#E2E8F0]">
+                    {result.audit_id}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <a
+                  href={`/api/audits/${result.audit_id}/certificate?format=pdf`}
+                  download={`veritas-certificate-${result.audit_id}.pdf`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white border border-[#CBD5E1] text-[#0F172A] text-xs font-semibold hover:bg-[#F1F5F9] transition-colors"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#475569]" />
+                  <span>PDF</span>
+                </a>
+                <a
+                  href={`/api/audits/${result.audit_id}/certificate?format=json`}
+                  download={`veritas-seal-${result.audit_id}.json`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#0F172A] text-white text-xs font-semibold hover:bg-[#1E293B] transition-colors"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>JSON SEAL</span>
+                </a>
+              </div>
+            </header>
+
+            <div className="p-4 flex flex-col gap-4">
+              {/* Verified Synthesis Output */}
+              <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-4 flex flex-col gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-display text-[13px] font-bold uppercase tracking-wider text-[#0F172A]">
+                    VERIFIED SYNTHESIS OUTPUT
+                  </span>
+                  <span
+                    className={`font-mono text-xs font-semibold tabular-nums ${
+                      result.verdict === "APPROVE"
+                        ? "text-[#047857]"
+                        : result.verdict === "ABSTAIN"
+                        ? "text-[#B91C1C]"
+                        : "text-[#0369A1]"
+                    }`}
+                  >
+                    {result.claim_audits.length > 0
+                      ? `${groundedCount}/${factualClaims.length || result.claim_audits.length} CLAIMS GROUNDED`
+                      : "DETERMINISTIC ABSTENTION"}
+                  </span>
+                </div>
+                <p
+                  className={`text-[14px] leading-relaxed ${
+                    result.answer === "No answer possible"
+                      ? "font-mono font-semibold text-[#B91C1C]"
+                      : "text-[#0F172A]"
+                  }`}
+                >
+                  {result.answer}
+                </p>
+              </div>
+
+              {/* Human Review Escalation Gate */}
+              {result.verdict === "ESCALATE" && (
+                <div className="rounded border border-[#0369A1]/30 bg-[#F0F9FF] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-xs text-[#075985] uppercase flex items-center gap-1.5">
+                      <ShieldAlert className="w-4 h-4 text-[#0369A1]" />
+                      Human Review Escalation Gate (Mandatory Sign-Off)
+                    </span>
+                    <span className="text-[10px] font-semibold text-[#075985] border border-[#0369A1]/25 bg-white px-2 py-0.5 rounded-sm">
+                      COMPLIANCE GATE
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      value={reviewerName}
+                      onChange={(e) => setReviewerName(e.target.value)}
+                      placeholder="Reviewer Name / Title"
+                      className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs text-[#0F172A] focus:border-[#0369A1] focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={reviewNotes}
+                      onChange={(e) => setReviewNotes(e.target.value)}
+                      placeholder="Regulatory Notes"
+                      className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs text-[#0F172A] focus:border-[#0369A1] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleHumanReview("APPROVE")}
+                      disabled={reviewSubmitting}
+                      className="flex-1 rounded bg-[#047857] hover:bg-[#065F46] py-1.5 text-xs font-semibold text-white transition-colors"
+                    >
+                      {reviewSubmitting ? "Submitting..." : "Sign-Off & Approve for Publication"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleHumanReview("REJECT")}
+                      disabled={reviewSubmitting}
+                      className="flex-1 rounded bg-white border border-[#B91C1C]/40 hover:bg-[#FEF2F2] py-1.5 text-xs font-semibold text-[#B91C1C] transition-colors"
+                    >
+                      {reviewSubmitting ? "Submitting..." : "Reject Claim (Abstain)"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* What-If Policy Matrix Results */}
+              {whatIfResults && whatIfResults.length > 0 && (
+                <div className="rounded border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2.5">
+                  <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-1.5">
+                    <span className="font-mono text-xs font-semibold uppercase tracking-wider text-[#0F172A] flex items-center gap-1.5">
+                      <LayoutGrid className="h-3.5 w-3.5 text-[#0369A1]" />
+                      WHAT-IF POLICY MATRIX RESULTS
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setWhatIfResults(null)}
+                      className="text-[#475569] hover:text-[#0F172A] text-xs font-semibold"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {whatIfResults.map((r) => {
+                      const v = r.result?.verdict || "ERROR";
+                      return (
+                        <div
+                          key={r.item_id}
+                          className={`rounded border p-2.5 text-center space-y-1 bg-white ${
+                            v === "APPROVE"
+                              ? "border-[#047857]/30"
+                              : v === "QUALIFY"
+                              ? "border-[#B45309]/30"
+                              : v === "ESCALATE"
+                              ? "border-[#0369A1]/30"
+                              : "border-[#B91C1C]/30"
+                          }`}
+                        >
+                          <span className="font-mono font-bold uppercase text-[10px] text-[#475569] block">
+                            {r.item_id}
+                          </span>
+                          <span
+                            className={`font-bold text-xs block ${
+                              v === "APPROVE"
+                                ? "text-[#047857]"
+                                : v === "QUALIFY"
+                                ? "text-[#B45309]"
+                                : v === "ESCALATE"
+                                ? "text-[#0369A1]"
+                                : "text-[#B91C1C]"
+                            }`}
+                          >
+                            {v}
+                          </span>
+                          <span className="block font-mono text-[11px] tabular-nums text-[#64748B]">
+                            {r.result?.telemetry?.latency_ms ?? 0}ms &middot; $
+                            {(r.result?.telemetry?.estimated_cost_usd ?? 0).toFixed(4)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* 4-Cell Real Telemetry Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {/* Col 1: Models & Failover Diagnostics */}
+                <div className="bg-white border border-[#E2E8F0] rounded p-3 flex flex-col gap-0.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                    GEN &rarr; AUDITOR
+                  </span>
+                  <span
+                    className={`font-mono text-xs font-semibold truncate ${
+                      result.telemetry.primary_model === "provider_exhausted"
+                        ? "text-[#B91C1C]"
+                        : "text-[#0F172A]"
+                    }`}
+                  >
+                    {result.telemetry.primary_model}
+                  </span>
+                  {result.telemetry.failure_reason ? (
                     <span
-                      className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-mono text-xs font-bold tracking-wider uppercase ${
-                        result.verdict === "APPROVE"
-                          ? "border-emerald-800/80 bg-emerald-950/60 text-emerald-300"
-                          : result.verdict === "QUALIFY"
-                          ? "border-amber-800/80 bg-amber-950/60 text-amber-300"
-                          : result.verdict === "ESCALATE"
-                          ? "border-purple-800/80 bg-purple-950/60 text-purple-300"
-                          : "border-rose-800/80 bg-rose-950/60 text-rose-300"
+                      className="text-[11px] font-medium text-[#B45309] truncate"
+                      title={result.telemetry.failure_reason}
+                    >
+                      Failover: {result.telemetry.failure_reason}
+                    </span>
+                  ) : (
+                    <span className="font-mono text-[11px] text-[#475569] truncate">
+                      &rarr; {result.telemetry.auditor_model || "None (Skipped)"}
+                    </span>
+                  )}
+                </div>
+
+                {/* Col 2: Route & Circuit + Reset */}
+                <div className="bg-white border border-[#E2E8F0] rounded p-3 flex flex-col gap-0.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                    ROUTE &amp; CIRCUIT
+                  </span>
+                  <span className="font-mono text-xs font-semibold text-[#0369A1] uppercase truncate">
+                    {result.telemetry.moe_route || "DETERMINISTIC_VETO"}
+                  </span>
+                  <div className="flex items-center justify-between gap-1">
+                    <span
+                      className={`font-mono text-[11px] font-semibold flex items-center gap-1 ${
+                        result.telemetry.circuit_state === "OPEN"
+                          ? "text-[#B91C1C]"
+                          : "text-[#047857]"
                       }`}
                     >
                       <span
-                        className={`h-2 w-2 rounded-full ${
-                          result.verdict === "APPROVE"
-                            ? "bg-emerald-400"
-                            : result.verdict === "QUALIFY"
-                            ? "bg-amber-400"
-                            : result.verdict === "ESCALATE"
-                            ? "bg-purple-400 animate-pulse"
-                            : "bg-rose-400"
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          result.telemetry.circuit_state === "OPEN"
+                            ? "bg-[#B91C1C] animate-pulse"
+                            : "bg-[#047857]"
                         }`}
                       />
-                      {result.verdict}
+                      {result.telemetry.circuit_state || "CLOSED"}
                     </span>
-
-                    <span className="font-sans text-xs text-zinc-300">
-                      {result.verdict === "APPROVE"
-                        ? `Approved: Grounded across truth sources. All ${result.claim_audits.length} factual claims verified character-for-character.`
-                        : result.verdict === "QUALIFY"
-                        ? "Qualified: Grounded with temporal/jurisdictional caveats."
-                        : result.verdict === "ESCALATE"
-                        ? "Mandatory Escalation: Flagged for compliance officer sign-off."
-                        : 'Strict Abstention: Claim ungrounded or contradictory. Output reverted to "No answer possible".'}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 font-mono text-[11px]">
-                    <span className="text-zinc-500">ID: {result.audit_id}</span>
-                    <a
-                      href={`/api/audits/${result.audit_id}/certificate?format=pdf`}
-                      download={`veritas-certificate-${result.audit_id}.pdf`}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#27272A] bg-[#18181B] text-zinc-200 hover:text-white hover:border-zinc-600 transition"
-                      title="Download Signed PDF Compliance Certificate"
-                    >
-                      <Download className="h-3 w-3 text-emerald-400" />
-                      <span>PDF</span>
-                    </a>
-                    <a
-                      href={`/api/audits/${result.audit_id}/certificate?format=json`}
-                      download={`veritas-seal-${result.audit_id}.json`}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#27272A] bg-[#18181B] text-zinc-200 hover:text-white hover:border-zinc-600 transition"
-                      title="Export Cryptographic JSON Seal"
-                    >
-                      <Shield className="h-3 w-3 text-cyan-400" />
-                      <span>JSON SEAL</span>
-                    </a>
-                  </div>
-                </div>
-
-                {/* Verified Synthesis Output */}
-                <div className="rounded-md border border-[#27272A] bg-[#09090B] p-3 text-xs leading-relaxed space-y-1">
-                  <span className="block font-mono text-[10px] uppercase text-zinc-500">
-                    VERIFIED SYNTHESIS OUTPUT
-                  </span>
-                  <p
-                    className={
-                      result.answer === "No answer possible"
-                        ? "font-mono font-bold text-rose-400"
-                        : result.verdict === "ESCALATE"
-                        ? "text-purple-200"
-                        : "text-zinc-200"
-                    }
-                  >
-                    {result.answer}
-                  </p>
-                </div>
-
-                {/* Human Review Escalation Card (if ESCALATE) */}
-                {result.verdict === "ESCALATE" && (
-                  <div className="rounded-md border border-purple-800/80 bg-purple-950/20 p-3.5 space-y-3 font-mono">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-purple-300 uppercase flex items-center gap-1.5">
-                        <ShieldAlert className="h-4 w-4 text-purple-400" />
-                        Human Review Escalation Gate (Mandatory Sign-Off)
-                      </span>
-                      <span className="text-[10px] text-purple-400 border border-purple-800/60 bg-purple-900/40 px-2 py-0.5 rounded">
-                        COMPLIANCE GATE
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                      <input
-                        type="text"
-                        value={reviewerName}
-                        onChange={(e) => setReviewerName(e.target.value)}
-                        placeholder="Reviewer Name / Title"
-                        className="rounded border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-zinc-200 focus:border-purple-500 focus:outline-none"
-                      />
-                      <input
-                        type="text"
-                        value={reviewNotes}
-                        onChange={(e) => setReviewNotes(e.target.value)}
-                        placeholder="Regulatory Notes"
-                        className="rounded border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-zinc-200 focus:border-purple-500 focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="flex items-center gap-2 pt-1">
+                    {result.telemetry.circuit_state === "OPEN" && (
                       <button
                         type="button"
-                        onClick={() => void handleHumanReview("APPROVE")}
-                        disabled={reviewSubmitting}
-                        className="flex-1 rounded border border-emerald-800/60 bg-emerald-950/40 hover:bg-emerald-900/40 py-1.5 text-xs font-semibold text-emerald-300 transition"
+                        onClick={handleResetCircuits}
+                        disabled={resettingCircuits}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#B91C1C]/30 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#991B1B] text-[10px] font-mono font-semibold transition-colors disabled:opacity-50"
+                        title="Reset tripped provider circuit breakers to CLOSED"
                       >
-                        {reviewSubmitting ? "Submitting..." : "Sign-Off & Approve for Publication"}
+                        <RotateCcw
+                          className={`h-2.5 w-2.5 ${resettingCircuits ? "animate-spin" : ""}`}
+                        />
+                        <span>{resettingCircuits ? "RESET..." : "RESET"}</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleHumanReview("REJECT")}
-                        disabled={reviewSubmitting}
-                        className="flex-1 rounded border border-rose-800/60 bg-rose-950/40 hover:bg-rose-900/40 py-1.5 text-xs font-semibold text-rose-300 transition"
-                      >
-                        {reviewSubmitting ? "Submitting..." : "Reject Claim (Abstain)"}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* What-If Policy Matrix Comparison Strip (if run) */}
-                {whatIfResults && whatIfResults.length > 0 && (
-                  <div className="rounded-md border border-[#27272A] bg-[#141416] p-3 space-y-2 font-mono text-xs">
-                    <div className="flex items-center justify-between text-[11px] text-zinc-400 border-b border-[#27272A] pb-1.5">
-                      <span className="font-semibold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
-                        <Layers className="h-3.5 w-3.5 text-cyan-400" />
-                        WHAT-IF POLICY MATRIX RESULTS
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setWhatIfResults(null)}
-                        className="text-zinc-500 hover:text-zinc-300 text-[10px]"
-                      >
-                        Close
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      {whatIfResults.map((r) => {
-                        const v = r.result?.verdict || "ERROR";
-                        return (
-                          <div
-                            key={r.item_id}
-                            className={`rounded border p-2 text-center space-y-1 ${
-                              v === "APPROVE"
-                                ? "border-emerald-800/60 bg-emerald-950/20"
-                                : v === "QUALIFY"
-                                ? "border-amber-800/60 bg-amber-950/20"
-                                : v === "ESCALATE"
-                                ? "border-purple-800/60 bg-purple-950/20"
-                                : "border-rose-800/60 bg-rose-950/20"
-                            }`}
-                          >
-                            <span className="font-bold uppercase text-[10px] text-zinc-400 block">
-                              {r.item_id}
-                            </span>
-                            <span className={`font-bold text-xs ${
-                              v === "APPROVE"
-                                ? "text-emerald-400"
-                                : v === "QUALIFY"
-                                ? "text-amber-400"
-                                : v === "ESCALATE"
-                                ? "text-purple-400"
-                                : "text-rose-400"
-                            }`}>
-                              {v}
-                            </span>
-                            <span className="block text-[10px] text-zinc-500">
-                              {r.result?.telemetry?.latency_ms ?? 0}ms · ${((r.result?.telemetry?.estimated_cost_usd) ?? 0).toFixed(4)}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* 4-Column Compact Real Telemetry Strip */}
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 font-mono text-[11px] pt-1 border-t border-[#27272A]">
-                  {/* Telemetry Col 1: Models */}
-                  <div className="rounded border border-[#27272A] bg-[#141416] p-2 space-y-0.5">
-                    <span className="text-[10px] uppercase text-zinc-500 block">GEN → AUDITOR</span>
-                    <span className={`font-semibold truncate block ${
-                      result.telemetry.primary_model === "provider_exhausted"
-                        ? "text-rose-400"
-                        : "text-zinc-200"
-                    }`}>
-                      {result.telemetry.primary_model}
-                    </span>
-                    {result.telemetry.failure_reason ? (
-                      <span className="text-[10px] text-amber-400/90 truncate block font-sans font-medium" title={result.telemetry.failure_reason}>
-                        Failover: {result.telemetry.failure_reason}
-                      </span>
-                    ) : (
-                      <span className="text-[10px] text-zinc-400 truncate block">
-                        → {result.telemetry.auditor_model || "None (Skipped)"}
-                      </span>
                     )}
                   </div>
+                </div>
 
-                  {/* Telemetry Col 2: Route & Circuit */}
-                  <div className="rounded border border-[#27272A] bg-[#141416] p-2 space-y-0.5">
-                    <span className="text-[10px] uppercase text-zinc-500 block">ROUTE &amp; CIRCUIT</span>
-                    <span className="font-semibold text-cyan-400 uppercase tracking-wide truncate block">
-                      {result.telemetry.moe_route || "DETERMINISTIC_VETO"}
+                {/* Col 3: Latency & Cost */}
+                <div className="bg-white border border-[#E2E8F0] rounded p-3 flex flex-col gap-0.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                    LATENCY &amp; COST
+                  </span>
+                  <span className="font-mono text-xs tabular-nums font-semibold text-[#0F172A]">
+                    {result.telemetry.latency_ms}ms
+                  </span>
+                  <span className="font-mono text-[11px] tabular-nums text-[#475569]">
+                    ${(result.telemetry.estimated_cost_usd ?? 0).toFixed(4)}
+                  </span>
+                </div>
+
+                {/* Col 4: Tokens & Concord */}
+                <div className="bg-white border border-[#E2E8F0] rounded p-3 flex flex-col gap-0.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                    TOKENS &amp; CONCORD
+                  </span>
+                  <span className="font-mono text-xs tabular-nums font-semibold text-[#0F172A]">
+                    {result.telemetry.prompt_tokens ?? 0} / {result.telemetry.completion_tokens ?? 0}
+                  </span>
+                  <span className="font-mono text-[11px] tabular-nums text-[#047857]">
+                    {result.claim_audits.length > 0
+                      ? `${result.telemetry.numeric_concord_pct ?? 100}% Reconciled`
+                      : "N/A (0 Claims)"}
+                  </span>
+                </div>
+              </div>
+
+              {/* 5-Stage Claim Provenance Summary Strip */}
+              <div className="bg-white border border-[#E2E8F0] rounded p-3">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#475569] mb-2">
+                  CLAIM PROVENANCE PIPELINE
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  <div
+                    className={`flex flex-col items-center gap-0.5 text-center p-2 rounded border ${
+                      provenanceSourceOk
+                        ? "bg-[#ECFDF5]/60 border-[#047857]/20"
+                        : "bg-[#F8FAFC] border-[#E2E8F0]"
+                    }`}
+                  >
+                    <span className="font-mono text-xs font-semibold text-[#0F172A]">S1 Source</span>
+                    <span className="text-[11px] font-semibold text-[#475569] tabular-nums">
+                      {activeSources.length} Docs
                     </span>
-                    <div className="flex items-center justify-between gap-1">
-                      <span className={`text-[10px] flex items-center gap-1 font-semibold ${
-                        result.telemetry.circuit_state === "OPEN" ? "text-rose-400" : "text-emerald-400"
-                      }`}>
-                        <span className={`h-1.5 w-1.5 rounded-full ${
-                          result.telemetry.circuit_state === "OPEN" ? "bg-rose-400 animate-pulse" : "bg-emerald-400"
-                        }`} />
-                        {result.telemetry.circuit_state || "CLOSED"}
-                      </span>
-                      {result.telemetry.circuit_state === "OPEN" && (
-                        <button
-                          type="button"
-                          onClick={handleResetCircuits}
-                          disabled={resettingCircuits}
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-rose-800/60 bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 text-[9px] font-mono font-medium transition disabled:opacity-50"
-                          title="Reset tripped provider circuit breakers to CLOSED"
-                        >
-                          <RotateCcw className={`h-2.5 w-2.5 ${resettingCircuits ? "animate-spin" : ""}`} />
-                          <span>{resettingCircuits ? "RESETTING..." : "RESET"}</span>
-                        </button>
-                      )}
-                    </div>
                   </div>
-
-                  {/* Telemetry Col 3: Latency & Cost */}
-                  <div className="rounded border border-[#27272A] bg-[#141416] p-2 space-y-0.5">
-                    <span className="text-[10px] uppercase text-zinc-500 block">LATENCY &amp; COST</span>
-                    <span className="font-semibold text-zinc-200 block">
-                      {result.telemetry.latency_ms}ms
-                    </span>
-                    <span className="text-[10px] text-zinc-400 block">
-                      ${(result.telemetry.estimated_cost_usd ?? 0).toFixed(4)}
+                  <div
+                    className={`flex flex-col items-center gap-0.5 text-center p-2 rounded border ${
+                      result.claim_audits.length > 0
+                        ? "bg-[#ECFDF5]/60 border-[#047857]/20"
+                        : "bg-[#F8FAFC] border-[#E2E8F0]"
+                    }`}
+                  >
+                    <span className="font-mono text-xs font-semibold text-[#0F172A]">S2 Claim</span>
+                    <span className="text-[11px] font-semibold text-[#475569] tabular-nums">
+                      {result.claim_audits.length} Extracted
                     </span>
                   </div>
-
-                  {/* Telemetry Col 4: Tokens & Concord */}
-                  <div className="rounded border border-[#27272A] bg-[#141416] p-2 space-y-0.5">
-                    <span className="text-[10px] uppercase text-zinc-500 block">TOKENS &amp; CONCORD</span>
-                    <span className="font-semibold text-zinc-200 block">
-                      {result.telemetry.prompt_tokens ?? 0} / {result.telemetry.completion_tokens ?? 0}
+                  <div
+                    className={`flex flex-col items-center gap-0.5 text-center p-2 rounded border ${
+                      provenanceGateOk
+                        ? "bg-[#ECFDF5]/60 border-[#047857]/20"
+                        : "bg-[#F8FAFC] border-[#E2E8F0]"
+                    }`}
+                  >
+                    <span className="font-mono text-xs font-semibold text-[#0F172A]">
+                      S3 Code Gate
                     </span>
-                    <span className="text-[10px] text-emerald-400 block">
-                      {result.claim_audits.length > 0
-                        ? `${result.telemetry.numeric_concord_pct ?? 100}% Reconciled`
-                        : "N/A (0 Claims)"}
+                    <span className="text-[11px] font-semibold text-[#475569]">
+                      {provenanceGateOk ? "INR Pass" : "Vetoed"}
                     </span>
+                  </div>
+                  <div
+                    className={`flex flex-col items-center gap-0.5 text-center p-2 rounded border ${
+                      provenanceCrossOk
+                        ? "bg-[#ECFDF5]/60 border-[#047857]/20"
+                        : "bg-[#F8FAFC] border-[#E2E8F0]"
+                    }`}
+                  >
+                    <span className="font-mono text-xs font-semibold text-[#0F172A]">
+                      S4 Cross-Lab
+                    </span>
+                    <span className="text-[11px] font-semibold text-[#475569]">
+                      {provenanceCrossOk ? "Concordant" : "Skipped"}
+                    </span>
+                  </div>
+                  <div
+                    className={`flex flex-col items-center gap-0.5 text-center p-2 rounded text-white ${
+                      result.verdict === "APPROVE"
+                        ? "bg-[#047857]"
+                        : result.verdict === "QUALIFY"
+                        ? "bg-[#B45309]"
+                        : result.verdict === "ESCALATE"
+                        ? "bg-[#0369A1]"
+                        : "bg-[#B91C1C]"
+                    }`}
+                  >
+                    <span className="font-mono text-xs font-semibold">S5 Decision</span>
+                    <span className="text-[11px] font-semibold">{result.verdict}</span>
                   </div>
                 </div>
               </div>
 
-              {/* Atomic Claims & Evidence Breakdown */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between font-mono text-xs border-b border-[#27272A] pb-2">
-                  <span className="font-semibold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
-                    <FileText className="h-3.5 w-3.5 text-emerald-400" />
+              {/* Extracted Claims & Evidence */}
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-2">
+                  <span className="font-display text-[13px] font-bold uppercase tracking-wider text-[#0F172A] tabular-nums">
                     EXTRACTED CLAIMS &amp; EVIDENCE ({result.claim_audits.length})
                   </span>
-                  <span className="text-[10px] text-zinc-500">Character-for-Character Verification</span>
+                  <span className="font-mono text-[11px] text-[#64748B]">
+                    Character-for-Character Verification
+                  </span>
                 </div>
 
                 {result.claim_audits.length > 0 ? (
-                  <div className="space-y-3">
+                  <div className="flex flex-col gap-3">
                     {result.claim_audits.map((claim) => (
                       <ClaimCard key={claim.claim_id} item={claim} />
                     ))}
                   </div>
                 ) : (
-                  <div className="rounded-lg border border-[#27272A] bg-[#111114] p-4 text-center font-mono text-xs text-zinc-500">
+                  <div className="rounded border border-[#E2E8F0] bg-[#F8FAFC] p-4 text-center font-mono text-xs text-[#64748B]">
                     Zero atomic claims extracted for this query. Deterministic veto triggered.
                   </div>
                 )}
               </div>
             </div>
-          ) : (
-            /* Standby Forensic Workstation State */
-            <div className="rounded-lg border border-[#27272A] bg-[#111114] p-6 space-y-4 shadow-sm font-sans">
-              <div className="flex items-center justify-between border-b border-[#27272A] pb-3 font-mono text-xs">
-                <span className="font-semibold uppercase tracking-wider text-zinc-300 flex items-center gap-2">
-                  <Terminal className="h-4 w-4 text-emerald-400" />
-                  FORENSIC AUDIT ENGINE · STANDBY
-                </span>
-                <span className="rounded border border-emerald-900/60 bg-emerald-950/30 px-2 py-0.5 text-emerald-400 text-[10px] font-semibold">
-                  PIPELINE READY
-                </span>
+          </article>
+        ) : (
+          /* Standby Workstation Card */
+          <article className="bg-white border border-[#E2E8F0] rounded-md overflow-hidden">
+            <header className="flex items-center justify-between px-4 py-3 bg-[#F1F5F9] border-b border-[#E2E8F0]">
+              <div className="flex items-center gap-2">
+                <Terminal className="w-4 h-4 text-[#475569]" />
+                <h2 className="font-display text-[13px] font-bold uppercase tracking-wider text-[#0F172A]">
+                  FORENSIC AUDIT ENGINE &middot; STANDBY
+                </h2>
               </div>
+              <span
+                role="status"
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#ECFDF5] text-[#065F46] border border-[#047857]/20 text-[11px] font-semibold uppercase"
+              >
+                <Check className="w-3 h-3" />
+                <span>PIPELINE READY</span>
+              </span>
+            </header>
 
-              <div className="space-y-2 text-xs text-zinc-400 leading-relaxed">
-                <p className="text-zinc-300 font-medium">
-                  The MNB Veritas verification pipeline enforces 5 non-negotiable compliance invariants:
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 font-mono text-[11px]">
-                  <div className="rounded border border-[#27272A] bg-[#141416] p-2.5 space-y-1">
-                    <span className="text-emerald-400 font-semibold block">1. NO PARAPHRASE PROOF</span>
-                    <span className="text-zinc-400 font-sans text-[11px]">
-                      Exact continuous substring quote matching against verified regulatory gazettes.
-                    </span>
-                  </div>
-                  <div className="rounded border border-[#27272A] bg-[#141416] p-2.5 space-y-1">
-                    <span className="text-emerald-400 font-semibold block">2. DETERMINISTIC CODE GATE</span>
-                    <span className="text-zinc-400 font-sans text-[11px]">
-                      Pure Python Lakh vs Crore scale normalization and FY boundary reconciliation overriding LLM claims.
-                    </span>
-                  </div>
-                  <div className="rounded border border-[#27272A] bg-[#141416] p-2.5 space-y-1">
-                    <span className="text-emerald-400 font-semibold block">3. CROSS-LAB INDEPENDENCE</span>
-                    <span className="text-zinc-400 font-sans text-[11px]">
-                      A primary generator model is never permitted to audit its own output.
-                    </span>
-                  </div>
-                  <div className="rounded border border-[#27272A] bg-[#141416] p-2.5 space-y-1">
-                    <span className="text-emerald-400 font-semibold block">4. TEMPORAL BOUNDARY AUDIT</span>
-                    <span className="text-zinc-400 font-sans text-[11px]">
-                      Strict partitioning on `valid_from` and `valid_until` prevents expired circular hallucination.
-                    </span>
-                  </div>
+            <div className="p-6 flex flex-col gap-6">
+              <p className="text-[14px] font-medium text-[#0F172A]">
+                The MNB Veritas verification pipeline enforces non-negotiable compliance invariants prior to synthesis release:
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="bg-white border border-[#E2E8F0] border-t-2 border-t-[#0F172A] rounded p-4 flex flex-col gap-1.5">
+                  <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#0F172A]">
+                    01. NO PARAPHRASE PROOF
+                  </h3>
+                  <p className="text-[13px] text-[#475569]">
+                    Exact continuous substring quote matching against verified regulatory gazettes.
+                  </p>
+                </div>
+
+                <div className="bg-white border border-[#E2E8F0] border-t-2 border-t-[#0369A1] rounded p-4 flex flex-col gap-1.5">
+                  <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#0F172A]">
+                    02. DETERMINISTIC CODE GATE
+                  </h3>
+                  <p className="text-[13px] text-[#475569]">
+                    Pure Python Lakh vs Crore scale normalization and FY boundary reconciliation overriding LLM claims.
+                  </p>
+                </div>
+
+                <div className="bg-white border border-[#E2E8F0] border-t-2 border-t-[#0369A1] rounded p-4 flex flex-col gap-1.5">
+                  <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#0F172A]">
+                    03. CROSS-LAB INDEPENDENCE
+                  </h3>
+                  <p className="text-[13px] text-[#475569]">
+                    A primary generator model is never permitted to audit its own output.
+                  </p>
+                </div>
+
+                <div className="bg-white border border-[#E2E8F0] border-t-2 border-t-[#0F172A] rounded p-4 flex flex-col gap-1.5">
+                  <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#0F172A]">
+                    04. TEMPORAL BOUNDARY AUDIT
+                  </h3>
+                  <p className="text-[13px] text-[#475569]">
+                    Strict partitioning on <span className="font-mono text-xs text-[#0F172A]">valid_from</span> and{" "}
+                    <span className="font-mono text-xs text-[#0F172A]">valid_until</span> prevents expired circular hallucination.
+                  </p>
                 </div>
               </div>
 
-              <div className="rounded border border-[#27272A] bg-[#09090B] p-3 font-mono text-[11px] text-zinc-400 flex items-center justify-between">
-                <span>Select a quick prompt on the left or compose a regulatory claim to initiate verification.</span>
-                <span className="text-zinc-500">Shortcut: Ctrl+Enter</span>
+              <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[13px] text-[#475569]">
+                  Select a quick prompt on the left or compose a regulatory claim to initiate verification.
+                </span>
+                <span className="font-mono text-xs text-[#64748B]">Shortcut: Ctrl+Enter</span>
               </div>
             </div>
-          )}
-        </div>
-      </div>
+          </article>
+        )}
+      </section>
     </div>
   );
 }

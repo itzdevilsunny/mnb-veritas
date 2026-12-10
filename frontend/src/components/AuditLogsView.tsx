@@ -3,11 +3,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
-  Check,
   Download,
   FileCheck2,
   FileSearch,
@@ -37,7 +37,6 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // SHA-256 chain verification state
   const [chainStatus, setChainStatus] = useState<AuditChainStatus | null>(null);
   const [chainLoading, setChainLoading] = useState<boolean>(false);
 
@@ -69,7 +68,7 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
         setChainStatus(data);
       }
     } catch {
-      // Non-fatal if chain verification is unreachable
+      // Non-fatal
     } finally {
       setChainLoading(false);
     }
@@ -90,13 +89,12 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
     try {
       const d = new Date(iso);
       if (isNaN(d.getTime())) return iso;
-      return d.toISOString().replace("T", " ").slice(0, 19) + " UTC";
+      return d.toISOString().replace("T", " ").slice(0, 19);
     } catch {
       return iso;
     }
   };
 
-  // Real search filtering over query, audit_id, and models
   const filteredAudits = useMemo(() => {
     if (!searchQuery.trim()) return audits;
     const q = searchQuery.toLowerCase().trim();
@@ -168,507 +166,444 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
   const getVerdictBadge = (verdict: string) => {
     switch (verdict) {
       case "APPROVE":
-        return "bg-emerald-950/80 text-emerald-300 border border-emerald-800/70";
+        return "bg-[#ECFDF5] text-[#065F46]";
       case "QUALIFY":
-        return "bg-amber-950/80 text-amber-300 border border-amber-800/70";
+        return "bg-[#FFFBEB] text-[#92400E]";
       case "ABSTAIN":
-        return "bg-rose-950/80 text-rose-300 border border-rose-800/70";
+        return "bg-[#FEF2F2] text-[#991B1B]";
       case "ESCALATE":
-        return "bg-purple-950/80 text-purple-300 border border-purple-800/70";
+        return "bg-[#F0F9FF] text-[#075985]";
       default:
-        return "bg-zinc-900 text-zinc-300 border border-zinc-700";
+        return "bg-[#F1F5F9] text-[#475569]";
     }
   };
 
   return (
-    <div className="space-y-4 font-sans text-zinc-100">
-      {/* Cryptographic SHA-256 Ledger Banner */}
+    <div className="flex flex-col gap-6 font-sans text-[#0F172A]">
+      {/* SHA-256 AUDIT CHAIN BANNER */}
       {chainStatus && (
-        <div
-          className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 font-mono text-xs shadow-sm ${
+        <section
+          className={`rounded-md border px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${
             chainStatus.checked_count === 0
-              ? "border-[#27272A] bg-[#111114] text-zinc-400"
+              ? "bg-[#F8FAFC] border-[#E2E8F0] text-[#475569]"
               : chainStatus.valid
-              ? "border-emerald-900/60 bg-emerald-950/30 text-emerald-300"
-              : "border-rose-900/60 bg-rose-950/30 text-rose-300"
+              ? "bg-[#ECFDF5] border-[#047857]/20 text-[#065F46]"
+              : "bg-[#FEF2F2] border-[#B91C1C]/20 text-[#991B1B]"
           }`}
         >
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span
-              className={`h-2 w-2 rounded-full shrink-0 ${
-                chainStatus.checked_count === 0
-                  ? "bg-zinc-500"
+          <div className="flex items-center gap-3">
+            {chainStatus.checked_count === 0 ? (
+              <ShieldCheck className="w-5 h-5 text-[#64748B] shrink-0" />
+            ) : chainStatus.valid ? (
+              <ShieldCheck className="w-5 h-5 text-[#047857] shrink-0" />
+            ) : (
+              <ShieldAlert className="w-5 h-5 text-[#B91C1C] shrink-0" />
+            )}
+            <div className="flex flex-col">
+              <span className="font-display text-[13px] font-bold uppercase tracking-wider">
+                {chainStatus.checked_count === 0
+                  ? "SHA-256 AUDIT CHAIN · GENESIS EMPTY (0 SEALED LOGS)"
                   : chainStatus.valid
-                  ? "bg-emerald-400 animate-pulse"
-                  : "bg-rose-500"
-              }`}
-            />
-            <span className="font-semibold tracking-wider uppercase text-[11px] flex items-center gap-1.5">
-              {chainStatus.checked_count === 0 ? (
-                <>
-                  <ShieldCheck className="h-3.5 w-3.5 text-zinc-400" />
-                  SHA-256 AUDIT CHAIN · GENESIS EMPTY (0 sealed logs)
-                </>
-              ) : chainStatus.valid ? (
-                <>
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                  SHA-256 AUDIT CHAIN VERIFIED
-                </>
-              ) : (
-                <>
-                  <ShieldAlert className="h-3.5 w-3.5 text-rose-400" />
-                  CHAIN TAMPER DETECTED
-                </>
+                  ? "SHA-256 AUDIT CHAIN VERIFIED · MERKLE ROOT SEALED"
+                  : "CHAIN TAMPER DETECTED"}
+              </span>
+              {chainStatus.checked_count > 0 && (
+                <span className="font-mono text-xs opacity-90">
+                  Head Hash:{" "}
+                  {chainStatus.latest_record_hash
+                    ? `sha256:${chainStatus.latest_record_hash.slice(0, 14)}...`
+                    : "GENESIS"}{" "}
+                  &middot; Tamper-Evident Append Ledger
+                </span>
               )}
+              {!chainStatus.valid && chainStatus.first_broken_audit_id && (
+                <span className="font-mono text-xs font-semibold">
+                  Broken linkage at: {chainStatus.first_broken_audit_id}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <span className="px-2.5 py-1 rounded bg-white border border-current/20 font-mono text-xs tabular-nums">
+              {chainStatus.checked_count} Cryptographic Records
             </span>
-            {chainStatus.checked_count > 0 && (
-              <span className="text-zinc-400 text-[11px] tabular-nums">
-                ({chainStatus.checked_count} logs cryptographically sealed
-                {chainStatus.latest_record_hash
-                  ? ` · Head: ${chainStatus.latest_record_hash.slice(0, 10)}…`
-                  : ""}
-                )
-              </span>
-            )}
-            {!chainStatus.valid && chainStatus.first_broken_audit_id && (
-              <span className="rounded bg-rose-900/60 px-1.5 py-0.5 text-[10px] text-rose-200 border border-rose-700/60 font-semibold">
-                Broken at: {chainStatus.first_broken_audit_id}
-              </span>
-            )}
+            <button
+              type="button"
+              onClick={() => void verifyChain()}
+              disabled={chainLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-white border border-[#CBD5E1] text-xs font-semibold text-[#0F172A] hover:bg-[#F1F5F9] transition-colors disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-[#475569] ${chainLoading ? "animate-spin" : ""}`}
+              />
+              <span>{chainLoading ? "Re-verifying..." : "Re-verify Linkage"}</span>
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* FILTER & EXPORT TOOLBAR */}
+      <section className="bg-white border border-[#E2E8F0] rounded-md p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(["ALL", "APPROVE", "QUALIFY", "ABSTAIN", "ESCALATE"] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setFilter(tab)}
+              className={`px-3 py-1.5 rounded-sm text-xs font-semibold uppercase tracking-wider transition-colors ${
+                filter === tab
+                  ? "bg-[#0F172A] text-white"
+                  : "bg-[#F1F5F9] text-[#475569] hover:text-[#0F172A]"
+              }`}
+            >
+              {tab}
+            </button>
+          ))}
+          <span className="ml-1.5 px-2.5 py-1 rounded-sm bg-[#F1F5F9] border border-[#E2E8F0] font-mono text-xs tabular-nums text-[#475569]">
+            {filteredAudits.length} Records
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex items-center">
+            <Search className="w-4 h-4 text-[#64748B] absolute left-3 pointer-events-none" />
+            <input
+              type="search"
+              placeholder="Search audit ID, prompt, model..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-60 sm:w-64 rounded bg-white border border-[#CBD5E1] pl-9 pr-3 py-1.5 text-[13px] text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0369A1] focus:outline-none"
+            />
           </div>
 
           <button
             type="button"
-            onClick={() => void verifyChain()}
-            disabled={chainLoading}
-            className="inline-flex items-center gap-1.5 rounded border border-[#27272A] bg-[#18181B] px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:text-zinc-100 hover:border-zinc-600 transition disabled:opacity-50"
+            onClick={exportToJson}
+            disabled={!filteredAudits.length}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white border border-[#CBD5E1] text-xs font-semibold text-[#0F172A] hover:bg-[#F1F5F9] transition-colors disabled:opacity-40"
           >
-            <RefreshCw className={`h-3 w-3 ${chainLoading ? "animate-spin text-emerald-400" : ""}`} />
-            <span>{chainLoading ? "Re-verifying..." : "Re-verify Linkage"}</span>
+            <Download className="w-3.5 h-3.5 text-[#475569]" />
+            <span>Export JSON</span>
           </button>
+
+          <button
+            type="button"
+            onClick={exportToCsv}
+            disabled={!filteredAudits.length}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white border border-[#CBD5E1] text-xs font-semibold text-[#0F172A] hover:bg-[#F1F5F9] transition-colors disabled:opacity-40"
+          >
+            <FileText className="w-3.5 h-3.5 text-[#475569]" />
+            <span>Export CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              void fetchAudits();
+              void verifyChain();
+            }}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#0F172A] text-white text-xs font-semibold hover:bg-[#1E293B] transition-colors disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            <span>Refresh</span>
+          </button>
+        </div>
+      </section>
+
+      {error && (
+        <div className="rounded border border-[#B91C1C]/30 bg-[#FEF2F2] p-3 font-mono text-xs text-[#991B1B] flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-[#B91C1C] shrink-0" />
+          <span>{error}</span>
         </div>
       )}
 
-      {/* Main Ledger Container */}
-      <div className="rounded-lg border border-[#27272A] bg-[#111114] p-4 space-y-4 shadow-sm">
-        {/* Header Controls & Filter Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#27272A] pb-3.5">
-          {/* Verdict Filter Segmented Control */}
-          <div className="flex flex-wrap items-center gap-1 font-mono text-xs">
-            {(["ALL", "APPROVE", "QUALIFY", "ABSTAIN", "ESCALATE"] as const).map((tab) => (
-              <button
-                type="button"
-                key={tab}
-                onClick={() => setFilter(tab)}
-                className={`rounded px-2.5 py-1 font-semibold transition uppercase tracking-wider text-[11px] ${
-                  filter === tab
-                    ? "bg-[#18181B] text-zinc-100 border border-[#27272A] shadow-sm"
-                    : "text-zinc-500 hover:text-zinc-300 hover:bg-[#141416]"
-                }`}
-              >
-                {tab}
-              </button>
-            ))}
-            <span className="ml-2 rounded border border-[#27272A] bg-[#09090B] px-2 py-0.5 text-[10px] text-zinc-400 font-mono tabular-nums">
-              {filteredAudits.length} Records
-            </span>
+      {/* LEDGER TABLE */}
+      <section className="bg-white border border-[#E2E8F0] rounded-md overflow-hidden">
+        {loading ? (
+          <div className="py-12 text-center font-mono text-xs text-[#64748B] space-y-2">
+            <RefreshCw className="w-5 h-5 animate-spin mx-auto text-[#0369A1]" />
+            <div>Loading authentic forensic audit trail from database...</div>
           </div>
-
-          {/* Search Input & Action Controls */}
-          <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
-            <div className="relative">
-              <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-zinc-500 pointer-events-none" />
-              <input
-                type="text"
-                placeholder="Search audit ID, prompt, model..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-48 sm:w-64 rounded-md border border-[#27272A] bg-[#09090B] py-1.5 pl-8 pr-2.5 text-xs text-zinc-200 placeholder:text-zinc-600 focus:border-emerald-500/80 focus:outline-none transition font-sans"
-              />
+        ) : filteredAudits.length === 0 ? (
+          <div className="py-12 px-6 text-center space-y-2">
+            <FileSearch className="w-7 h-7 mx-auto text-[#64748B]" />
+            <div className="text-[13px] font-semibold text-[#0F172A]">
+              No audit records found matching &ldquo;{filter}&rdquo;
+              {searchQuery ? ` with search term "${searchQuery}"` : ""}.
             </div>
-
-            <button
-              type="button"
-              onClick={exportToJson}
-              disabled={!filteredAudits.length}
-              className="inline-flex items-center gap-1 rounded border border-[#27272A] bg-[#18181B] px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 hover:border-emerald-500/60 hover:text-emerald-300 transition disabled:opacity-40"
-            >
-              <Download className="h-3 w-3" />
-              <span>Export JSON</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={exportToCsv}
-              disabled={!filteredAudits.length}
-              className="inline-flex items-center gap-1 rounded border border-[#27272A] bg-[#18181B] px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 hover:border-emerald-500/60 hover:text-emerald-300 transition disabled:opacity-40"
-            >
-              <FileText className="h-3 w-3" />
-              <span>Export CSV</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                void fetchAudits();
-                void verifyChain();
-              }}
-              disabled={loading}
-              className="inline-flex items-center gap-1 rounded border border-[#27272A] bg-[#18181B] px-2.5 py-1.5 text-[11px] font-semibold text-emerald-400 hover:bg-[#1f1f23] transition disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
-              <span>Refresh</span>
-            </button>
+            <p className="text-xs text-[#64748B] max-w-md mx-auto">
+              All records rendered in this ledger are cryptographically bound to real pipeline executions.
+            </p>
           </div>
-        </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-[#F1F5F9] border-b border-[#E2E8F0]">
+                  <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+                    Audit ID
+                  </th>
+                  <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+                    Timestamp (UTC)
+                  </th>
+                  <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+                    Claim / Query &amp; Models
+                  </th>
+                  <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+                    Policy
+                  </th>
+                  <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+                    Verdict
+                  </th>
+                  <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-[#475569] text-right">
+                    Latency
+                  </th>
+                  <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-[#475569] text-right">
+                    Certificates &amp; Trail
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {filteredAudits.map((item) => {
+                  const isExpanded = expandedId === item.audit_id;
+                  return (
+                    <React.Fragment key={item.audit_id}>
+                      <tr className="hover:bg-[#F8FAFC] transition-colors">
+                        <td className="px-4 py-3 whitespace-nowrap align-top">
+                          <button
+                            type="button"
+                            onClick={() => copyToClipboard(item.audit_id, item.audit_id)}
+                            title="Copy Audit ID"
+                            className="inline-flex items-center gap-1 font-mono text-xs font-semibold tabular-nums text-[#0F172A] hover:text-[#0369A1]"
+                          >
+                            <span>{item.audit_id}</span>
+                            {copiedId === item.audit_id ? (
+                              <Check className="w-3 h-3 text-[#047857]" />
+                            ) : (
+                              <Copy className="w-3 h-3 text-[#64748B]" />
+                            )}
+                          </button>
+                        </td>
 
-        {error && (
-          <div className="flex items-center gap-2 rounded border border-rose-900/60 bg-rose-950/30 p-3 font-mono text-xs text-rose-300">
-            <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
-            <span>{error}</span>
+                        <td className="px-4 py-3 whitespace-nowrap font-mono text-xs tabular-nums text-[#475569] align-top">
+                          {formatDate(item.created_at)}
+                        </td>
+
+                        <td className="px-4 py-3 align-top max-w-md">
+                          <div className="text-[13px] font-medium text-[#0F172A] line-clamp-2">
+                            {item.query_text}
+                          </div>
+                          <div className="font-mono text-[11px] text-[#64748B] mt-1 flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={
+                                item.primary_model === "provider_exhausted"
+                                  ? "text-[#B91C1C] font-semibold"
+                                  : ""
+                              }
+                            >
+                              {item.primary_model}
+                            </span>
+                            <span>&rarr;</span>
+                            <span>{item.auditor_model || "None (Skipped)"}</span>
+                            {item.failover_triggered && (
+                              <span className="px-1.5 py-0.5 rounded-sm bg-[#FFFBEB] text-[#92400E] text-[10px] font-semibold uppercase">
+                                FAILOVER
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-3 whitespace-nowrap font-mono text-xs text-[#475569] uppercase align-top">
+                          {item.policy_applied || "STRICT"}
+                        </td>
+
+                        <td className="px-4 py-3 whitespace-nowrap align-top">
+                          <span
+                            className={`px-2 py-0.5 rounded-sm text-[11px] font-semibold uppercase ${getVerdictBadge(
+                              item.verdict
+                            )}`}
+                          >
+                            {item.verdict}
+                          </span>
+                        </td>
+
+                        <td className="px-4 py-3 whitespace-nowrap text-right font-mono text-xs tabular-nums text-[#475569] align-top">
+                          <div>{item.latency_ms ?? 0} ms</div>
+                          <div className="text-[11px] text-[#64748B]">
+                            ${Number(item.estimated_cost_usd ?? 0).toFixed(4)}
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-3 whitespace-nowrap text-right align-top">
+                          <div className="inline-flex items-center gap-1.5">
+                            <a
+                              href={`/api/audits/${item.audit_id}/certificate?format=pdf`}
+                              download={`veritas-certificate-${item.audit_id}.pdf`}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white border border-[#CBD5E1] text-[11px] font-semibold text-[#0F172A] hover:bg-[#F1F5F9]"
+                            >
+                              <Download className="w-3 h-3 text-[#047857]" />
+                              <span>PDF</span>
+                            </a>
+                            <a
+                              href={`/api/audits/${item.audit_id}/certificate?format=json`}
+                              download={`veritas-seal-${item.audit_id}.json`}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white border border-[#CBD5E1] text-[11px] font-semibold text-[#0F172A] hover:bg-[#F1F5F9]"
+                            >
+                              <Shield className="w-3 h-3 text-[#0369A1]" />
+                              <span>JSON</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedId(isExpanded ? null : item.audit_id)
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#F1F5F9] border border-[#E2E8F0] text-[11px] font-semibold text-[#0F172A] hover:bg-[#E2E8F0]"
+                            >
+                              <span>{isExpanded ? "Hide" : "Details"}</span>
+                              {isExpanded ? (
+                                <ChevronUp className="w-3 h-3" />
+                              ) : (
+                                <ChevronDown className="w-3 h-3" />
+                              )}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+
+                      {isExpanded && (
+                        <tr className="bg-[#F8FAFC]">
+                          <td colSpan={7} className="p-4 border-t border-[#E2E8F0] space-y-3">
+                            <div className="space-y-1">
+                              <span className="font-mono text-[11px] uppercase tracking-wider text-[#64748B] font-semibold block">
+                                VERIFIED SYNTHESIS ANSWER
+                              </span>
+                              <div className="rounded border border-[#E2E8F0] bg-white p-3 text-[13px] text-[#0F172A] leading-relaxed whitespace-pre-wrap">
+                                {item.answer}
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 font-mono text-xs">
+                              <div className="rounded border border-[#E2E8F0] bg-white p-2.5 space-y-1">
+                                <span className="text-[11px] uppercase text-[#64748B] font-semibold block">
+                                  PRIOR RECORD HASH (PREV_HASH)
+                                </span>
+                                <div className="flex items-center justify-between text-[#475569] break-all">
+                                  <span className="inline-flex items-center gap-1">
+                                    <Link2 className="w-3 h-3 text-[#64748B] shrink-0" />
+                                    {item.prev_hash || "GENESIS"}
+                                  </span>
+                                  {item.prev_hash && item.prev_hash !== "GENESIS" && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        copyToClipboard(item.prev_hash!, `prev_${item.audit_id}`)
+                                      }
+                                      className="ml-2 text-[#64748B] hover:text-[#0F172A] shrink-0"
+                                    >
+                                      {copiedId === `prev_${item.audit_id}` ? (
+                                        <Check className="w-3.5 h-3.5 text-[#047857]" />
+                                      ) : (
+                                        <Copy className="w-3.5 h-3.5" />
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="rounded border border-[#047857]/25 bg-white p-2.5 space-y-1">
+                                <span className="text-[11px] uppercase text-[#047857] font-semibold block">
+                                  CURRENT RECORD HASH (SHA-256 SEAL)
+                                </span>
+                                <div className="flex items-center justify-between text-[#065F46] break-all">
+                                  <span>{item.record_hash || "PENDING"}</span>
+                                  {item.record_hash && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        copyToClipboard(item.record_hash!, `rec_${item.audit_id}`)
+                                      }
+                                      className="ml-2 text-[#64748B] hover:text-[#0F172A] shrink-0"
+                                    >
+                                      {copiedId === `rec_${item.audit_id}` ? (
+                                        <Check className="w-3.5 h-3.5 text-[#047857]" />
+                                      ) : (
+                                        <Copy className="w-3.5 h-3.5" />
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <span className="font-mono text-[11px] uppercase tracking-wider text-[#64748B] font-semibold flex items-center gap-1.5">
+                                <FileCheck2 className="w-3.5 h-3.5 text-[#047857]" />
+                                CLAIM PROVENANCE &amp; VERBATIM QUOTES ({item.claim_audits?.length ?? 0})
+                              </span>
+
+                              {item.claim_audits && item.claim_audits.length > 0 ? (
+                                <div className="space-y-2">
+                                  {item.claim_audits.map((claim, idx) => (
+                                    <div
+                                      key={claim.claim_id || idx}
+                                      className="rounded border border-[#E2E8F0] bg-white p-3 space-y-1.5 text-xs"
+                                    >
+                                      <div className="flex items-center justify-between font-mono text-[11px] border-b border-[#E2E8F0] pb-1">
+                                        <span className="font-semibold text-[#0F172A]">
+                                          {claim.claim_id || `CLAIM-${idx + 1}`}
+                                        </span>
+                                        <div className="flex items-center gap-2">
+                                          {claim.quote_verified ? (
+                                            <span className="inline-flex items-center gap-1 text-[#047857] font-semibold">
+                                              <CheckCircle2 className="w-3 h-3" />
+                                              Quote Verified
+                                            </span>
+                                          ) : (
+                                            <span className="inline-flex items-center gap-1 text-[#B91C1C] font-semibold">
+                                              <XCircle className="w-3 h-3" />
+                                              Quote Unverified
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      <div className="text-[13px] text-[#0F172A]">
+                                        {claim.claim_text}
+                                      </div>
+
+                                      {claim.verbatim_quote && (
+                                        <div className="rounded border-l-2 border-[#047857] bg-[#ECFDF5]/60 p-2 font-mono text-xs text-[#065F46]">
+                                          &ldquo;{claim.verbatim_quote}&rdquo;
+                                          {claim.matched_doc_id && (
+                                            <span className="block text-[11px] text-[#475569] mt-1">
+                                              Source: {claim.matched_doc_id}
+                                              {claim.page_number ? ` · Page ${claim.page_number}` : ""}
+                                            </span>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="rounded border border-[#E2E8F0] bg-white p-3 text-center font-mono text-xs text-[#64748B]">
+                                  Zero atomic claims extracted for this query. Deterministic veto triggered.
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
-
-        {/* Ledger Entries List */}
-        <div className="space-y-2.5">
-          {loading ? (
-            <div className="py-12 text-center font-mono text-xs text-zinc-500 space-y-2">
-              <RefreshCw className="h-5 w-5 animate-spin mx-auto text-emerald-400" />
-              <div>Loading authentic forensic audit trail from database...</div>
-            </div>
-          ) : filteredAudits.length === 0 ? (
-            <div className="rounded-lg border border-[#27272A] bg-[#09090B] py-12 px-4 text-center font-mono text-xs text-zinc-400 space-y-2">
-              <FileSearch className="h-8 w-8 mx-auto text-zinc-600" />
-              <div className="font-semibold text-zinc-300">
-                No audit records found matching &quot;{filter}&quot;
-                {searchQuery ? ` with search term "${searchQuery}"` : ""}.
-              </div>
-              <p className="text-[11px] text-zinc-500 max-w-md mx-auto">
-                All records rendered in this ledger are cryptographically bound to real pipeline executions. Run a verification query in the Audit Workbench or execute the Benchmark Lab to populate the audit chain.
-              </p>
-            </div>
-          ) : (
-            filteredAudits.map((item) => {
-              const isExpanded = expandedId === item.audit_id;
-              const hasPrev = Boolean(item.prev_hash);
-              const hasRecord = Boolean(item.record_hash);
-
-              return (
-                <div
-                  key={item.audit_id}
-                  className="rounded-lg border border-[#27272A] bg-[#141416] p-3 space-y-2 transition hover:border-zinc-700 shadow-sm font-sans"
-                >
-                  {/* Row Top Header: ID, Verdict, Policy, Chain Proof & Timestamp */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#27272A] pb-2 font-mono text-xs">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {/* Audit ID with Copy */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          copyToClipboard(item.audit_id, item.audit_id);
-                        }}
-                        title="Click to copy Audit ID"
-                        className="font-bold text-zinc-100 hover:text-emerald-400 transition flex items-center gap-1"
-                      >
-                        <span>{item.audit_id}</span>
-                        {copiedId === item.audit_id ? (
-                          <Check className="h-3 w-3 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3 w-3 text-zinc-500 opacity-60 hover:opacity-100" />
-                        )}
-                      </button>
-
-                      {/* Verdict Badge */}
-                      <span
-                        className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${getVerdictBadge(
-                          item.verdict
-                        )}`}
-                      >
-                        {item.verdict}
-                      </span>
-
-                      {/* Policy Mode Badge */}
-                      <span className="rounded border border-[#27272A] bg-[#18181B] px-1.5 py-0.5 text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">
-                        {item.policy_applied || "STRICT"}
-                      </span>
-
-                      {/* Failover badge strictly if triggered */}
-                      {item.failover_triggered && (
-                        <span className="rounded border border-amber-800/60 bg-amber-950/80 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
-                          FAILOVER
-                        </span>
-                      )}
-
-                      {/* Cryptographic Linkage Hash Pill */}
-                      {(hasPrev || hasRecord) && (
-                        <span className="hidden sm:inline-flex items-center gap-1 rounded border border-[#27272A] bg-[#09090B] px-2 py-0.5 text-[10px] text-zinc-400">
-                          <Link2 className="h-2.5 w-2.5 text-emerald-400" />
-                          <span>
-                            {item.prev_hash === "GENESIS"
-                              ? "GENESIS"
-                              : `${(item.prev_hash || "").slice(0, 8)}…`}
-                          </span>
-                          <span className="text-zinc-600">→</span>
-                          <span className="text-emerald-400">
-                            {item.record_hash ? `${item.record_hash.slice(0, 8)}…` : "SEALED"}
-                          </span>
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Exact Timestamp */}
-                    <span className="text-[11px] text-zinc-500 tabular-nums">
-                      {formatDate(item.created_at)}
-                    </span>
-                  </div>
-
-                  {/* Row Middle: Query Text */}
-                  <div className="text-xs font-medium text-zinc-200 leading-snug">
-                    {item.query_text}
-                  </div>
-
-                  {/* Row Bottom: Model Pair, Real Telemetry & Action Buttons */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 font-mono text-[11px]">
-                    {/* Models & Failover Info */}
-                    <div className="text-zinc-400 flex items-center gap-1.5">
-                      <span
-                        className={
-                          item.primary_model === "provider_exhausted"
-                            ? "text-rose-400 font-semibold"
-                            : "text-zinc-300"
-                        }
-                      >
-                        {item.primary_model}
-                      </span>
-                      <span className="text-zinc-600">→</span>
-                      <span className="text-zinc-400">
-                        {item.auditor_model || "None (Skipped)"}
-                      </span>
-                    </div>
-
-                    {/* Real Telemetry & Export Links */}
-                    <div className="flex flex-wrap items-center gap-3">
-                      <span className="text-zinc-400 tabular-nums">
-                        {item.latency_ms ?? 0}ms · $
-                        {Number(item.estimated_cost_usd ?? 0).toFixed(4)} ·{" "}
-                        <span className="text-zinc-300 font-semibold">
-                          {item.claim_audits?.length ?? 0}
-                        </span>{" "}
-                        claims
-                      </span>
-
-                      {/* Export PDF Button */}
-                      <a
-                        href={`/api/audits/${item.audit_id}/certificate?format=pdf`}
-                        download={`veritas-compliance-certificate-${item.audit_id}.pdf`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded border border-emerald-800/60 bg-emerald-950/40 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-900/60 transition"
-                      >
-                        <Download className="h-2.5 w-2.5 text-emerald-400" />
-                        <span>PDF</span>
-                      </a>
-
-                      {/* Export JSON Seal Button */}
-                      <a
-                        href={`/api/audits/${item.audit_id}/certificate?format=json`}
-                        download={`veritas-seal-${item.audit_id}.json`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded border border-[#27272A] bg-[#18181B] px-2 py-0.5 text-[10px] font-semibold text-zinc-300 hover:text-zinc-100 hover:border-zinc-600 transition"
-                      >
-                        <Shield className="h-2.5 w-2.5 text-cyan-400" />
-                        <span>JSON Seal</span>
-                      </a>
-
-                      {/* Expand / Collapse Details Drawer */}
-                      <button
-                        type="button"
-                        onClick={() => setExpandedId(isExpanded ? null : item.audit_id)}
-                        className="inline-flex items-center gap-1 rounded border border-[#27272A] bg-[#18181B] px-2 py-0.5 text-[10px] font-semibold text-zinc-300 hover:text-zinc-100 hover:border-zinc-600 transition"
-                      >
-                        <span>{isExpanded ? "Collapse" : "Details"}</span>
-                        {isExpanded ? (
-                          <ChevronUp className="h-3 w-3 text-zinc-400" />
-                        ) : (
-                          <ChevronDown className="h-3 w-3 text-zinc-400" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Expanded Forensic Drawer */}
-                  {isExpanded && (
-                    <div className="mt-3 rounded-md border border-[#27272A] bg-[#09090B] p-3.5 font-mono text-xs text-zinc-300 space-y-3">
-                      {/* Synthesized Answer */}
-                      <div className="space-y-1">
-                        <span className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold block">
-                          VERIFIED SYNTHESIS ANSWER
-                        </span>
-                        <div className="rounded border border-[#27272A] bg-[#111114] p-2.5 font-sans text-xs text-zinc-200 leading-relaxed whitespace-pre-wrap">
-                          {item.answer}
-                        </div>
-                      </div>
-
-                      {/* Cryptographic SHA-256 Hashes */}
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
-                        <div className="rounded border border-[#27272A] bg-[#111114] p-2 space-y-1">
-                          <span className="text-[10px] uppercase text-zinc-500 font-semibold block">
-                            PRIOR RECORD HASH (PREV_HASH)
-                          </span>
-                          <div className="flex items-center justify-between font-mono text-zinc-400 break-all">
-                            <span>{item.prev_hash || "GENESIS"}</span>
-                            {item.prev_hash && item.prev_hash !== "GENESIS" && (
-                              <button
-                                type="button"
-                                onClick={() => copyToClipboard(item.prev_hash!, `prev_${item.audit_id}`)}
-                                title="Copy Prev Hash"
-                                className="ml-1 text-zinc-500 hover:text-zinc-300 shrink-0"
-                              >
-                                {copiedId === `prev_${item.audit_id}` ? (
-                                  <Check className="h-3 w-3 text-emerald-400" />
-                                ) : (
-                                  <Copy className="h-3 w-3" />
-                                )}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="rounded border border-[#27272A] bg-[#111114] p-2 space-y-1">
-                          <span className="text-[10px] uppercase text-emerald-500 font-semibold block">
-                            CURRENT RECORD HASH (SHA-256 SEAL)
-                          </span>
-                          <div className="flex items-center justify-between font-mono text-emerald-300 break-all">
-                            <span>{item.record_hash || "PENDING"}</span>
-                            {item.record_hash && (
-                              <button
-                                type="button"
-                                onClick={() => copyToClipboard(item.record_hash!, `rec_${item.audit_id}`)}
-                                title="Copy Record Hash"
-                                className="ml-1 text-zinc-500 hover:text-zinc-300 shrink-0"
-                              >
-                                {copiedId === `rec_${item.audit_id}` ? (
-                                  <Check className="h-3 w-3 text-emerald-400" />
-                                ) : (
-                                  <Copy className="h-3 w-3" />
-                                )}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Warnings if any */}
-                      {item.warnings && item.warnings.length > 0 && (
-                        <div className="rounded border border-amber-900/60 bg-amber-950/30 p-2.5 space-y-1">
-                          <span className="text-[10px] uppercase tracking-wider text-amber-400 font-semibold block">
-                            COMPLIANCE WARNINGS ({item.warnings.length})
-                          </span>
-                          <ul className="list-disc list-inside text-[11px] text-amber-200 space-y-0.5">
-                            {item.warnings.map((w, idx) => (
-                              <li key={idx}>{w}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-
-                      {/* Atomic Claims & Evidence Provenance */}
-                      <div className="space-y-1.5 pt-1">
-                        <span className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1.5">
-                          <FileCheck2 className="h-3.5 w-3.5 text-emerald-400" />
-                          CLAIM PROVENANCE &amp; VERBATIM QUOTES ({item.claim_audits?.length ?? 0})
-                        </span>
-
-                        {item.claim_audits && item.claim_audits.length > 0 ? (
-                          <div className="space-y-2">
-                            {item.claim_audits.map((claim, idx) => (
-                              <div
-                                key={claim.claim_id || idx}
-                                className="rounded border border-[#27272A] bg-[#111114] p-2.5 space-y-1.5 text-xs font-sans"
-                              >
-                                <div className="flex items-center justify-between font-mono text-[10px] border-b border-[#27272A] pb-1">
-                                  <span className="font-bold text-zinc-300">
-                                    {claim.claim_id || `CLAIM-${idx + 1}`}
-                                  </span>
-                                  <div className="flex items-center gap-1.5">
-                                    {claim.quote_verified ? (
-                                      <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
-                                        <CheckCircle2 className="h-3 w-3" />
-                                        <span>Quote Verified</span>
-                                      </span>
-                                    ) : (
-                                      <span className="inline-flex items-center gap-1 text-rose-400 font-semibold">
-                                        <XCircle className="h-3 w-3" />
-                                        <span>Quote Unverified</span>
-                                      </span>
-                                    )}
-                                    {claim.numeric_mismatch && (
-                                      <span className="rounded bg-rose-950/80 px-1 py-0.2 text-rose-300 border border-rose-800/60 font-semibold">
-                                        Scale Mismatch
-                                      </span>
-                                    )}
-                                    {claim.fy_mismatch && (
-                                      <span className="rounded bg-rose-950/80 px-1 py-0.2 text-rose-300 border border-rose-800/60 font-semibold">
-                                        FY Mismatch
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-
-                                <div className="text-zinc-200 text-xs">
-                                  <span className="text-zinc-500 font-mono text-[10px] uppercase mr-1">
-                                    Claim:
-                                  </span>
-                                  {claim.claim_text}
-                                </div>
-
-                                {claim.verbatim_quote && (
-                                  <div className="rounded border border-emerald-950 bg-emerald-950/20 p-2 text-xs text-emerald-200 font-mono">
-                                    <span className="text-emerald-500 text-[10px] uppercase block">
-                                      VERBATIM SOURCE QUOTE:
-                                    </span>
-                                    &ldquo;{claim.verbatim_quote}&rdquo;
-                                    {claim.matched_doc_id && (
-                                      <div className="text-[10px] text-zinc-400 mt-1 flex items-center gap-2">
-                                        <span>Source: {claim.matched_doc_id}</span>
-                                        {claim.page_number && (
-                                          <span>· Page {claim.page_number}</span>
-                                        )}
-                                        {claim.chunk_index !== undefined && (
-                                          <span>· Chunk {claim.chunk_index}</span>
-                                        )}
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
-
-                                {claim.reasons && claim.reasons.length > 0 && (
-                                  <div className="text-[11px] text-rose-300 font-mono">
-                                    <span className="text-rose-500 uppercase text-[10px]">
-                                      Rejection Reasons:
-                                    </span>{" "}
-                                    {claim.reasons.join(" · ")}
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="rounded border border-[#27272A] bg-[#111114] p-3 text-center text-[11px] text-zinc-500 font-mono">
-                            Zero atomic claims extracted for this query. Deterministic veto triggered.
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
+      </section>
     </div>
   );
 }

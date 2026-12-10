@@ -1,13 +1,12 @@
 "use client";
 
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   Database,
   FileText,
   Key,
   ShieldCheck,
-  X,
 } from "lucide-react";
 import AuditWorkbench from "@/components/AuditWorkbench";
 import SourceManager from "@/components/SourceManager";
@@ -21,9 +20,28 @@ type TabId = "workbench" | "benchmark" | "sources" | "audits";
 export default function VeritasApp() {
   const [activeTab, setActiveTab] = useState<TabId>("workbench");
   const [showKeysModal, setShowKeysModal] = useState<boolean>(false);
-  const [sourceCount, setSourceCount] = useState<number>(4);
+  const [sourceCount, setSourceCount] = useState<number>(0);
   const [auditSyncKey, setAuditSyncKey] = useState<number>(0);
   const [sourceSyncKey, setSourceSyncKey] = useState<number>(0);
+
+  // Sync live source count from database on mount and when sources change
+  const syncLiveSourceCount = useCallback(async () => {
+    try {
+      const res = await fetch("/api/sources", { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          setSourceCount(data.length);
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
+  useEffect(() => {
+    void syncLiveSourceCount();
+  }, [syncLiveSourceCount]);
 
   const handleVerificationComplete = useCallback(() => {
     setAuditSyncKey((prev) => prev + 1);
@@ -44,69 +62,78 @@ export default function VeritasApp() {
   return (
     <div
       suppressHydrationWarning
-      className="mx-auto min-h-screen max-w-7xl px-4 py-5 space-y-4 font-sans text-zinc-100"
+      className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A] font-sans"
     >
-      {/* Institutional Forensic Workstation Top Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#27272A] pb-3.5">
-        <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-[#18181B] border border-[#27272A] text-emerald-400 font-mono font-bold text-xs shadow-sm">
-            V
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-sm font-semibold tracking-tight text-zinc-100">
+      {/* Sticky White Institutional Header */}
+      <header className="bg-white border-b border-[#E2E8F0] sticky top-0 z-30">
+        <div className="max-w-[1440px] mx-auto px-6 py-3 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div
+              className="w-8 h-8 rounded bg-[#0F172A] text-white flex items-center justify-center font-display font-bold text-base shrink-0"
+              aria-hidden="true"
+            >
+              V
+            </div>
+            <div className="flex flex-col">
+              <span className="font-display text-[13px] font-bold uppercase tracking-wider text-[#0F172A] leading-tight">
                 MNB VERITAS
               </span>
-            </div>
-            <div className="font-mono text-[10px] tracking-wide text-zinc-500 uppercase">
-              Forensic Regulatory &amp; Gazette Verification Terminal
+              <span className="font-mono text-[12px] text-[#64748B] tracking-wide leading-tight">
+                FORENSIC REGULATORY &amp; GAZETTE VERIFICATION TERMINAL
+              </span>
             </div>
           </div>
-        </div>
 
-        {/* Secondary Governance & Scoped API Key Drawer Trigger */}
-        <div className="flex items-center">
           <button
             type="button"
             onClick={() => setShowKeysModal(true)}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[#27272A] bg-[#111114] text-zinc-400 hover:text-zinc-200 hover:bg-[#18181B] transition font-mono text-[11px] whitespace-nowrap shadow-sm"
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-white border border-[#CBD5E1] text-[#0F172A] font-semibold text-xs hover:bg-[#F1F5F9] transition-colors whitespace-nowrap"
             title="Provision per-app API keys, test webhooks & view SDK quickstart"
           >
-            <Key className="h-3.5 w-3.5 text-emerald-400" />
+            <Key className="w-3.5 h-3.5 text-[#475569]" />
             <span>API Keys &amp; Governance</span>
           </button>
         </div>
+
+        {/* Underline Navigation Bar */}
+        <nav
+          aria-label="Primary sections"
+          className="max-w-[1440px] mx-auto px-6 flex items-center gap-6 border-t border-[#E2E8F0] overflow-x-auto"
+        >
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={isActive ? "page" : undefined}
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-2 py-3 border-b-2 text-[13px] font-semibold transition-colors whitespace-nowrap ${
+                  isActive
+                    ? "border-[#0F172A] text-[#0F172A]"
+                    : "border-transparent text-[#475569] hover:text-[#0F172A]"
+                }`}
+              >
+                <Icon
+                  className={`w-4 h-4 ${
+                    isActive ? "text-[#0F172A]" : "text-[#64748B]"
+                  }`}
+                />
+                <span className="tabular-nums">{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
       </header>
 
-      {/* Workstation Navigation Bar: 4 Core Verification Views */}
-      <nav className="flex items-center border-b border-[#27272A] pb-2 font-mono text-xs overflow-x-auto gap-1">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-md transition-all font-medium whitespace-nowrap ${
-                isActive
-                  ? "bg-[#18181B] text-zinc-100 border border-[#27272A] shadow-sm"
-                  : "text-zinc-400 hover:text-zinc-200 hover:bg-[#141416]"
-              }`}
-            >
-              <Icon className={`h-3.5 w-3.5 ${isActive ? "text-emerald-400" : "text-zinc-500"}`} />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </nav>
-
-      {/* Active Workstation Workspace View */}
-      <main className="pt-1">
+      {/* Full-Width Unframed Workstation Canvas */}
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 py-6">
         {activeTab === "workbench" && (
           <AuditWorkbench
             onVerified={handleVerificationComplete}
             activeSourceCount={sourceCount}
+            sourceSyncKey={sourceSyncKey}
           />
         )}
         {activeTab === "benchmark" && <BenchmarkRunner />}
@@ -124,11 +151,11 @@ export default function VeritasApp() {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/40 backdrop-blur-[2px] p-4 overflow-y-auto"
           onClick={() => setShowKeysModal(false)}
         >
           <div
-            className="relative w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-xl border border-[#27272A] bg-[#09090B] p-6 shadow-2xl space-y-4"
+            className="relative w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] p-6 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <ApiKeyManager onClose={() => setShowKeysModal(false)} />
