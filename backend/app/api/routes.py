@@ -827,6 +827,7 @@ async def verify_query(
         decision=report.verdict.decision_label,
         answer=report.answer,
         policy_applied=payload.policy,
+        examiner_mode=report.examiner_mode,
         calibrated_confidence=None,
         telemetry=telemetry,
         claim_audits=report.claim_audits,
@@ -1005,6 +1006,7 @@ async def verify_query_stream(
                 "decision": decision_val,
                 "answer": rep.get("answer"),
                 "policy_applied": payload.policy.value,
+                "examiner_mode": rep.get("examiner_mode", "llm"),
                 "calibrated_confidence": None,
                 "telemetry": telemetry.model_dump(),
                 "claim_audits": claim_audits_raw,
@@ -1406,6 +1408,7 @@ async def get_latest_ledger_snapshot(
 ) -> LedgerSnapshotResponse:
     """Returns the latest signed RFC 9162 Merkle ledger tree-head snapshot."""
     pub_info = get_public_key_info()
+    immutable_mode = bool(get_settings().LEDGER_IMMUTABLE_MODE)
     snap = await get_latest_snapshot_with_genesis(db)
     if snap is None:
         empty_root = compute_merkle_root([]).hex()
@@ -1427,6 +1430,7 @@ async def get_latest_ledger_snapshot(
             key_id=pub_info["key_id"],
             public_key_b64u=pub_info["public_key_b64u"],
             signature_ed25519=sig,
+            immutable_mode=immutable_mode,
             created_at=now,
         )
 
@@ -1437,6 +1441,7 @@ async def get_latest_ledger_snapshot(
         key_id=snap.key_id,
         public_key_b64u=pub_info["public_key_b64u"],
         signature_ed25519=snap.signature_ed25519,
+        immutable_mode=immutable_mode,
         created_at=snap.created_at,
     )
 

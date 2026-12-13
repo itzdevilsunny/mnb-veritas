@@ -235,6 +235,7 @@ class VerifyApiResponse(BaseModel):
     decision: str | None = None
     answer: str
     policy_applied: PolicyMode
+    examiner_mode: str = "llm"
     telemetry: GatewayTelemetry
     claim_audits: list[ClaimAuditResult]
     warnings: list[str]
@@ -401,6 +402,7 @@ class LedgerSnapshotResponse(BaseModel):
     key_id: str
     public_key_b64u: str
     signature_ed25519: str
+    immutable_mode: bool = True
     created_at: datetime
 
 

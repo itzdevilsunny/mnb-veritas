@@ -6,6 +6,7 @@ import {
   BookOpen,
   Check,
   Database,
+  FileKey2,
   FileText,
   LayoutGrid,
   Lock,
@@ -22,6 +23,7 @@ import type {
   VerifyResponse,
 } from "@/types/veritas";
 import { ClaimCard } from "./ClaimCard";
+import ReceiptVerifier from "./ReceiptVerifier";
 
 interface AuditWorkbenchProps {
   onVerified?: (res: VerifyResponse) => void;
@@ -68,7 +70,9 @@ export default function AuditWorkbench({
   const [reviewNotes, setReviewNotes] = useState("Verified against statutory regulatory circulars.");
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
 
-  // What-If Matrix state
+  // What-If Matrix & Revision / Receipt state
+  const [includeRevision, setIncludeRevision] = useState(false);
+  const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [whatIfLoading, setWhatIfLoading] = useState(false);
   const [whatIfResults, setWhatIfResults] = useState<BatchVerifyItemResult[] | null>(null);
   const [resettingCircuits, setResettingCircuits] = useState(false);
@@ -251,6 +255,7 @@ export default function AuditWorkbench({
           reference_date: refDate,
           preferred_labs: preferredLabs,
           source_ids: sourceIds,
+          include_revision: includeRevision,
         }),
       });
 
@@ -258,6 +263,7 @@ export default function AuditWorkbench({
         const reader = streamRes.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+        let resolvedFromStream: VerifyResponse | null = null;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -279,13 +285,20 @@ export default function AuditWorkbench({
                     progress: event.progress,
                   });
                 }
-                if (event.report) {
-                  const formattedResult: VerifyResponse = {
-                    audit_id:
-                      event.report.audit_id || `aud_${Date.now().toString(16).slice(-8)}`,
+                if (event.result) {
+                  const fullRes = event.result as VerifyResponse;
+                  resolvedFromStream = fullRes;
+                  setResult(fullRes);
+                  onVerified?.(fullRes);
+                } else if (event.report && !resolvedFromStream) {
+                  const previewRes: VerifyResponse = {
+                    audit_id: event.report.audit_id || "pending",
                     verdict: event.report.verdict,
+                    decision: event.report.decision,
                     answer: event.report.answer,
                     policy_applied: policy,
+                    examiner_mode: event.report.examiner_mode,
+                    calibrated_confidence: event.report.calibrated_confidence ?? null,
                     telemetry: {
                       primary_model: event.report.model_used,
                       auditor_model: event.report.auditor_model_used,
@@ -303,10 +316,10 @@ export default function AuditWorkbench({
                     },
                     claim_audits: event.report.claim_audits || [],
                     warnings: event.report.warnings || [],
+                    revision: event.report.revision ?? null,
                     created_at: new Date().toISOString(),
                   };
-                  setResult(formattedResult);
-                  onVerified?.(formattedResult);
+                  setResult(previewRes);
                 }
               } catch {}
             }
@@ -322,6 +335,7 @@ export default function AuditWorkbench({
             reference_date: refDate,
             preferred_labs: preferredLabs,
             source_ids: sourceIds,
+            include_revision: includeRevision,
           }),
         });
 
@@ -599,6 +613,24 @@ export default function AuditWorkbench({
                 </select>
               </label>
             </div>
+
+            {/* Phase 2B: Code-Assembled Revision & Re-Verification Toggle */}
+            <label className="flex items-center justify-between gap-3 rounded border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 cursor-pointer">
+              <div className="flex flex-col">
+                <span className="text-xs font-semibold text-[#0F172A]">
+                  Assemble Clean Revision &amp; Re-Verify Pass
+                </span>
+                <span className="font-mono text-[11px] text-[#64748B]">
+                  Keeps supported claims ([1]), strips contradictions, marks gaps [not verified]
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={includeRevision}
+                onChange={(e) => setIncludeRevision(e.target.checked)}
+                className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F172A] focus:ring-[#0369A1]"
+              />
+            </label>
           </div>
 
           {/* Card Footer Actions */}
@@ -769,10 +801,29 @@ export default function AuditWorkbench({
                   <span className="font-mono text-xs tabular-nums text-[#0F172A] bg-white px-2 py-0.5 rounded-sm border border-[#E2E8F0]">
                     {result.audit_id}
                   </span>
+                  {result.decision && (
+                    <span className="font-mono text-[11px] uppercase px-2 py-0.5 rounded-sm bg-white border border-[#CBD5E1] text-[#334155]">
+                      {result.decision}
+                    </span>
+                  )}
+                  {result.examiner_mode === "rule_based_fallback" && (
+                    <span className="font-mono text-[11px] uppercase px-2 py-0.5 rounded-sm bg-[#FFFBEB] border border-[#FCD34D] text-[#92400E]">
+                      RULE-BASED FALLBACK
+                    </span>
+                  )}
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowReceiptModal(true)}
+                  disabled={!result.audit_id || result.audit_id === "pending"}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#F0F9FF] border border-[#BAE6FD] text-[#0369A1] text-xs font-semibold hover:bg-[#E0F2FE] transition-colors disabled:opacity-50"
+                >
+                  <FileKey2 className="w-3.5 h-3.5" />
+                  <span>RECEIPT</span>
+                </button>
                 <a
                   href={`/api/audits/${result.audit_id}/certificate?format=pdf`}
                   download={`veritas-certificate-${result.audit_id}.pdf`}
@@ -823,6 +874,55 @@ export default function AuditWorkbench({
                   {result.answer}
                 </p>
               </div>
+
+              {/* Phase 2B: Deterministic Code-Assembled Revision & Pass-2 Re-Verification */}
+              {result.revision && (
+                <div className="rounded border border-[#0369A1]/25 bg-[#F0F9FF]/50 p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#BAE6FD] pb-2">
+                    <span className="font-display text-[12px] font-bold uppercase tracking-wider text-[#075985]">
+                      CODE-ASSEMBLED REVISION &amp; RE-VERIFICATION PASS
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+                      <span
+                        className={`px-2 py-0.5 rounded-sm font-semibold ${
+                          result.revision.zero_contradictions_confirmed
+                            ? "bg-[#ECFDF5] text-[#065F46] border border-[#047857]/20"
+                            : "bg-[#FEF2F2] text-[#991B1B] border border-[#B91C1C]/20"
+                        }`}
+                      >
+                        {result.revision.zero_contradictions_confirmed
+                          ? "ZERO CONTRADICTIONS CONFIRMED"
+                          : "CONTRADICTION CHECK PENDING"}
+                      </span>
+                      {result.revision.reverify_audit_id && (
+                        <span className="px-2 py-0.5 rounded-sm bg-white border border-[#CBD5E1] text-[#334155]">
+                          Re-Audit: {result.revision.reverify_audit_id}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <p className="text-[13px] text-[#0F172A] leading-relaxed bg-white rounded border border-[#E2E8F0] p-3">
+                    {result.revision.revised_answer}
+                  </p>
+                  {result.revision.removed_contradictions.length > 0 && (
+                    <div className="space-y-1 font-mono text-xs text-[#991B1B]">
+                      <div className="font-semibold uppercase text-[11px]">
+                        Removed Contradictions ({result.revision.removed_contradictions.length}):
+                      </div>
+                      {result.revision.removed_contradictions.map((rc) => (
+                        <div key={rc.claim_id} className="rounded bg-[#FEF2F2] border border-[#B91C1C]/20 px-2.5 py-1.5">
+                          <div>Claim: {rc.claim_text}</div>
+                          {rc.correction_quote && (
+                            <div className="text-[#475569] mt-0.5">
+                              Source says: &ldquo;{rc.correction_quote}&rdquo;
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Human Review Escalation Gate */}
               {result.verdict === "ESCALATE" && (
@@ -1208,6 +1308,14 @@ export default function AuditWorkbench({
           </article>
         )}
       </section>
+
+      {showReceiptModal && result?.audit_id && (
+        <ReceiptVerifier
+          auditId={result.audit_id}
+          initialAnswer={result.answer}
+          onClose={() => setShowReceiptModal(false)}
+        />
+      )}
     </div>
   );
 }

@@ -27,17 +27,28 @@ export function ClaimCard({
     !item.fy_mismatch &&
     item.cross_lab_supported;
 
-  const tag = !item.is_factual
-    ? "SYNTHESIS / OPINION"
-    : item.included_in_answer || passed
-    ? "100% SUBSTRING MATCH"
-    : "VETOED CLAIM";
+  const cv = item.claim_verdict;
+  const tag =
+    cv === "not_applicable" || !item.is_factual
+      ? "NOT APPLICABLE"
+      : cv === "contradicted"
+      ? "CONTRADICTED"
+      : cv === "insufficient_evidence"
+      ? "INSUFFICIENT EVIDENCE"
+      : cv === "unverifiable"
+      ? "UNVERIFIABLE"
+      : cv === "supported" || item.included_in_answer || passed
+      ? "SUPPORTED · EXACT QUOTE"
+      : "VETOED CLAIM";
 
-  const tagCls = !item.is_factual
-    ? "border-[#CBD5E1] bg-[#F1F5F9] text-[#475569]"
-    : item.included_in_answer || passed
-    ? "border-[#047857]/20 bg-[#ECFDF5] text-[#065F46]"
-    : "border-[#B91C1C]/20 bg-[#FEF2F2] text-[#991B1B]";
+  const tagCls =
+    cv === "not_applicable" || !item.is_factual
+      ? "border-[#CBD5E1] bg-[#F1F5F9] text-[#475569]"
+      : cv === "insufficient_evidence"
+      ? "border-[#B45309]/25 bg-[#FFFBEB] text-[#92400E]"
+      : cv === "supported" || item.included_in_answer || passed
+      ? "border-[#047857]/20 bg-[#ECFDF5] text-[#065F46]"
+      : "border-[#B91C1C]/20 bg-[#FEF2F2] text-[#991B1B]";
 
   const renderSourceQuoteHighlight = () => {
     if (!item.verbatim_quote) return null;

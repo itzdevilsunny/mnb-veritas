@@ -1,12 +1,15 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Key, X, XCircle } from "lucide-react";
+import { CheckCircle2, Key, Lock, ShieldCheck, Trash2, X, XCircle } from "lucide-react";
+import type { ProjectPolicy, RetentionSweepResult } from "@/types/veritas";
 
 interface AppKey {
   id?: string;
   key_prefix: string;
   app_name: string;
+  org_id?: string;
+  project_id?: string;
   rate_limit_per_minute: number;
   created_at: string;
   is_active: boolean;
@@ -44,17 +47,34 @@ export default function ApiKeyManager({ onClose }: ApiKeyManagerProps) {
     message: string;
   } | null>(null);
 
+  // Phase 5: Project Privacy & Retention Governance
+  const [projectPolicy, setProjectPolicy] = useState<ProjectPolicy | null>(null);
+  const [noContentMode, setNoContentMode] = useState<boolean>(false);
+  const [retentionDays, setRetentionDays] = useState<string>("");
+  const [savingPolicy, setSavingPolicy] = useState<boolean>(false);
+  const [sweeping, setSweeping] = useState<boolean>(false);
+  const [policyFeedback, setPolicyFeedback] = useState<string | null>(null);
+
   const fetchKeys = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/auth/keys", { cache: "no-store" });
+      const [res, polRes] = await Promise.all([
+        fetch("/api/auth/keys", { cache: "no-store" }),
+        fetch("/api/veritas/v1/projects/policy", { cache: "no-store" }),
+      ]);
       if (res.ok) {
         const data = await res.json();
         setKeys(Array.isArray(data) ? data : []);
       } else {
         const err = await res.json();
         setError(err.detail || "Failed to load API keys");
+      }
+      if (polRes.ok) {
+        const pData: ProjectPolicy = await polRes.json();
+        setProjectPolicy(pData);
+        setNoContentMode(Boolean(pData.no_content_mode));
+        setRetentionDays(pData.retention_days != null ? String(pData.retention_days) : "");
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Network error");
@@ -151,6 +171,58 @@ export default function ApiKeyManager({ onClose }: ApiKeyManagerProps) {
       });
     } finally {
       setTestingWebhook(false);
+    }
+  };
+
+  const handleSaveProjectPolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPolicy(true);
+    setPolicyFeedback(null);
+    try {
+      const parsedDays = retentionDays.trim() === "" ? null : Number(retentionDays.trim());
+      const res = await fetch("/api/veritas/v1/projects/policy", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          no_content_mode: noContentMode,
+          retention_days: Number.isFinite(parsedDays) ? parsedDays : null,
+        }),
+      });
+      if (res.ok) {
+        const updated: ProjectPolicy = await res.json();
+        setProjectPolicy(updated);
+        setPolicyFeedback("Project privacy & retention policy saved.");
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setPolicyFeedback(err.detail || "Failed to update project policy.");
+      }
+    } catch {
+      setPolicyFeedback("Network error saving project policy.");
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
+
+  const handleRetentionSweep = async () => {
+    setSweeping(true);
+    setPolicyFeedback(null);
+    try {
+      const res = await fetch("/api/veritas/v1/admin/retention-sweep", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (res.ok) {
+        const data: RetentionSweepResult = await res.json();
+        setPolicyFeedback(data.details);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setPolicyFeedback(err.detail || "Retention sweep failed.");
+      }
+    } catch {
+      setPolicyFeedback("Network error executing retention sweep.");
+    } finally {
+      setSweeping(false);
     }
   };
 
@@ -377,6 +449,79 @@ export default function ApiKeyManager({ onClose }: ApiKeyManagerProps) {
         <pre className="rounded border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 font-mono text-xs text-[#0F172A] leading-relaxed whitespace-pre-wrap break-all">
           <code>{sampleCurl}</code>
         </pre>
+      </div>
+
+      {/* Project Privacy & Retention Governance (Phase 5) */}
+      <div className="rounded-md border border-[#E2E8F0] bg-white p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-3">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-[#0369A1]" />
+            <span className="font-display text-[13px] font-bold uppercase tracking-wider text-[#0F172A]">
+              Project Privacy &amp; Retention Governance
+            </span>
+          </div>
+          {projectPolicy && (
+            <span className="font-mono text-[11px] text-[#475569] bg-[#F1F5F9] border border-[#E2E8F0] px-2 py-0.5 rounded-sm">
+              {projectPolicy.org_id} / {projectPolicy.project_id}
+            </span>
+          )}
+        </div>
+
+        <form onSubmit={handleSaveProjectPolicy} className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+          <label className="flex items-center gap-2.5 rounded border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 cursor-pointer sm:col-span-1">
+            <input
+              type="checkbox"
+              checked={noContentMode}
+              onChange={(e) => setNoContentMode(e.target.checked)}
+              className="h-4 w-4 rounded border-[#CBD5E1]"
+            />
+            <span className="text-xs font-semibold text-[#0F172A] inline-flex items-center gap-1">
+              <Lock className="w-3.5 h-3.5 text-[#475569]" />
+              No-Content Mode
+            </span>
+          </label>
+
+          <div className="space-y-1">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+              Retention Days (Blank = Perpetual)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={3650}
+              value={retentionDays}
+              onChange={(e) => setRetentionDays(e.target.value)}
+              placeholder="e.g. 30"
+              className="w-full rounded border border-[#CBD5E1] bg-white px-3 py-2 font-mono text-xs text-[#0F172A] focus:border-[#0369A1] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={savingPolicy}
+              className="flex-1 rounded bg-[#0F172A] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1E293B] disabled:opacity-50"
+            >
+              {savingPolicy ? "Saving..." : "Save Policy"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRetentionSweep()}
+              disabled={sweeping}
+              className="inline-flex items-center gap-1 rounded border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] hover:bg-[#F1F5F9] disabled:opacity-50"
+              title="Scrub plaintext from expired audit logs while keeping SHA-256 digests and ledger"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-[#475569]" />
+              <span>{sweeping ? "Sweeping..." : "Sweep"}</span>
+            </button>
+          </div>
+        </form>
+
+        {policyFeedback && (
+          <div className="rounded border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 font-mono text-xs text-[#334155]">
+            {policyFeedback}
+          </div>
+        )}
       </div>
 
       {/* Compliance Webhook Test */}

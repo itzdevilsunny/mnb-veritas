@@ -125,6 +125,7 @@ export interface VerifyResponse {
   decision?: DecisionLabel;
   answer: string;
   policy_applied: PolicyMode;
+  examiner_mode?: string;
   calibrated_confidence?: number | null;
   telemetry: GatewayTelemetry;
   claim_audits: ClaimAudit[];
@@ -367,7 +368,23 @@ export interface LedgerSnapshot {
   key_id: string;
   public_key_b64u: string;
   signature_ed25519: string;
+  immutable_mode?: boolean;
   created_at: string;
+}
+
+export interface ProjectPolicy {
+  org_id: string;
+  project_id: string;
+  no_content_mode: boolean;
+  retention_days: number | null;
+  updated_at: string;
+}
+
+export interface RetentionSweepResult {
+  status: string;
+  scrubbed_rows: number;
+  policies_checked: number;
+  details: string;
 }
 
 export interface LedgerProof {

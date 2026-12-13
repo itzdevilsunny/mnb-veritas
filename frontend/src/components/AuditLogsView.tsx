@@ -14,6 +14,7 @@ import {
   FileSearch,
   FileText,
   Link2,
+  Lock,
   RefreshCw,
   Search,
   Shield,
@@ -291,10 +292,19 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <span className="px-2.5 py-1 rounded bg-white border border-current/20 font-mono text-xs tabular-nums">
               {chainStatus.checked_count} Cryptographic Records
             </span>
+            {ledgerSnapshot?.immutable_mode && (
+              <span
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-[#CBD5E1] font-mono text-xs text-[#334155]"
+                title="LEDGER_IMMUTABLE_MODE=true: Ledgered audit records are strictly append-only"
+              >
+                <Lock className="w-3 h-3 text-[#475569]" />
+                <span>Append-Only Locked</span>
+              </span>
+            )}
             <button
               type="button"
               onClick={() => void verifyChain()}
@@ -365,6 +375,7 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
           </button>
 
           {audits.length > 0 &&
+            !ledgerSnapshot?.immutable_mode &&
             (confirmClearAll ? (
               <div className="inline-flex items-center gap-1.5 rounded border border-[#B91C1C]/30 bg-[#FEF2F2] px-2 py-1">
                 <span className="text-[11px] font-semibold text-[#991B1B]">
@@ -584,7 +595,15 @@ export default function AuditLogsView({ refreshKey = 0 }: AuditLogsViewProps) {
                                 <ChevronDown className="w-3 h-3" />
                               )}
                             </button>
-                            {confirmDeleteId === item.audit_id ? (
+                            {ledgerSnapshot?.immutable_mode ? (
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-mono text-[#64748B]"
+                                title="Immutable append-only mode active (LEDGER_IMMUTABLE_MODE=true)"
+                              >
+                                <Lock className="w-3 h-3" />
+                                <span>Sealed</span>
+                              </span>
+                            ) : confirmDeleteId === item.audit_id ? (
                               <span className="inline-flex items-center gap-1">
                                 <button
                                   type="button"
