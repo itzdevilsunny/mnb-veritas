@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getBackendApiKey, getBackendUrl } from "@/lib/backend";
+import { fetchBackend, getBackendApiKey, getBackendUrl } from "@/lib/backend";
 
 // Server-side catch-all proxy: the browser talks to /api/veritas/*,
 // this forwards to FastAPI backend and attaches X-Veritas-Key so it never reaches client bundles.
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   const { path } = await ctx.params;
@@ -21,7 +22,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
 
   const hasBody = !["GET", "HEAD"].includes(req.method);
   try {
-    const upstream = await fetch(target, {
+    const upstream = await fetchBackend(target, {
       method: req.method,
       headers,
       body: hasBody ? await req.arrayBuffer() : undefined,

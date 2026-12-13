@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getBackendApiKey, getBackendUrl } from "@/lib/backend";
+import { fetchBackend, getBackendApiKey, getBackendUrl } from "@/lib/backend";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 function getHeaders(): Record<string, string> {
   const apiKey = getBackendApiKey();
@@ -11,7 +14,7 @@ function getHeaders(): Record<string, string> {
 export async function GET() {
   const backendUrl = getBackendUrl();
   try {
-    const res = await fetch(`${backendUrl}/v1/sources`, {
+    const res = await fetchBackend(`${backendUrl}/v1/sources`, {
       headers: getHeaders(),
       cache: "no-store",
     });

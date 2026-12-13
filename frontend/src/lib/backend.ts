@@ -11,3 +11,24 @@ export function getBackendUrl(): string {
 export function getBackendApiKey(): string {
   return process.env.VERITAS_API_KEY ?? "veritas-local-dev-key-2026";
 }
+
+export async function fetchBackend(
+  url: string,
+  init: RequestInit = {},
+  retries = 1
+): Promise<Response> {
+  const method = (init.method ?? "GET").toUpperCase();
+  const maxAttempts = method === "GET" || method === "HEAD" ? retries + 1 : 1;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      return await fetch(url, init);
+    } catch (err) {
+      lastError = err;
+      if (attempt + 1 < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    }
+  }
+  throw lastError;
+}

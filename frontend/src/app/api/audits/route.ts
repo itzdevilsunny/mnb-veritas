@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getBackendUrl, getBackendApiKey } from "@/lib/backend";
+import { fetchBackend, getBackendUrl, getBackendApiKey } from "@/lib/backend";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   const backendUrl = getBackendUrl();
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const res = await fetch(url.toString(), {
+    const res = await fetchBackend(url.toString(), {
       headers: apiKey ? { "X-Veritas-Key": apiKey } : {},
       cache: "no-store",
     });
