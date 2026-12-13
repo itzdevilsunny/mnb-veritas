@@ -1634,6 +1634,7 @@ async def review_escalated_audit(
         audit.answer = "No answer possible (Rejected by compliance officer during human escalation review)"
 
     await db.commit()
+    await relink_audit_chain(db)
     await db.refresh(audit)
     return HumanReviewResponse(
         audit_id=audit.audit_id,

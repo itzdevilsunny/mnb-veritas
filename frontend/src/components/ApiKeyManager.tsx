@@ -34,6 +34,8 @@ export default function ApiKeyManager({ onClose }: ApiKeyManagerProps) {
   const [loading, setLoading] = useState<boolean>(true);
   const [creating, setCreating] = useState<boolean>(false);
   const [appName, setAppName] = useState<string>("");
+  const [orgId, setOrgId] = useState<string>("default_org");
+  const [projectId, setProjectId] = useState<string>("default_project");
   const [rateLimit, setRateLimit] = useState<number>(60);
   const [createdKey, setCreatedKey] = useState<CreatedKeyResponse | null>(null);
   const [copiedKey, setCopiedKey] = useState<boolean>(false);
@@ -98,6 +100,8 @@ export default function ApiKeyManager({ onClose }: ApiKeyManagerProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           app_name: appName.trim(),
+          org_id: orgId.trim() || "default_org",
+          project_id: projectId.trim() || "default_project",
           rate_limit_per_minute: Number(rateLimit),
         }),
       });
@@ -319,18 +323,44 @@ export default function ApiKeyManager({ onClose }: ApiKeyManagerProps) {
           Generate New Application Key
         </h3>
 
-        <form onSubmit={handleCreateKey} className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <form onSubmit={handleCreateKey} className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-5">
           <div className="space-y-1">
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
-              Application Name / Identifier
+              Application Name
             </label>
             <input
               type="text"
               required
               value={appName}
               onChange={(e) => setAppName(e.target.value)}
-              placeholder="e.g. RiskEngine-Prod or SlackBot"
+              placeholder="e.g. RiskEngine-Prod"
               className="w-full rounded border border-[#CBD5E1] bg-white px-3 py-2 text-[13px] text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0369A1] focus:outline-none"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+              Organization ID
+            </label>
+            <input
+              type="text"
+              value={orgId}
+              onChange={(e) => setOrgId(e.target.value)}
+              placeholder="default_org"
+              className="w-full rounded border border-[#CBD5E1] bg-white px-3 py-2 font-mono text-xs text-[#0F172A] focus:border-[#0369A1] focus:outline-none"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+              Project ID
+            </label>
+            <input
+              type="text"
+              value={projectId}
+              onChange={(e) => setProjectId(e.target.value)}
+              placeholder="default_project"
+              className="w-full rounded border border-[#CBD5E1] bg-white px-3 py-2 font-mono text-xs text-[#0F172A] focus:border-[#0369A1] focus:outline-none"
             />
           </div>
 
@@ -343,10 +373,10 @@ export default function ApiKeyManager({ onClose }: ApiKeyManagerProps) {
               onChange={(e) => setRateLimit(Number(e.target.value))}
               className="w-full rounded border border-[#CBD5E1] bg-white px-3 py-2 text-[13px] text-[#0F172A] focus:border-[#0369A1] focus:outline-none"
             >
-              <option value={30}>30 requests / minute (Standard)</option>
-              <option value={60}>60 requests / minute (Production)</option>
-              <option value={120}>120 requests / minute (Enterprise)</option>
-              <option value={300}>300 requests / minute (High-Throughput Batch)</option>
+              <option value={30}>30 req / min (Standard)</option>
+              <option value={60}>60 req / min (Production)</option>
+              <option value={120}>120 req / min (Enterprise)</option>
+              <option value={300}>300 req / min (Batch)</option>
             </select>
           </div>
 
@@ -399,6 +429,9 @@ export default function ApiKeyManager({ onClose }: ApiKeyManagerProps) {
                     </span>
                     <span className="rounded-sm bg-[#F1F5F9] px-2 py-0.5 font-mono text-[11px] text-[#475569] border border-[#E2E8F0] tabular-nums">
                       {k.key_prefix}...
+                    </span>
+                    <span className="rounded-sm bg-[#F0F9FF] px-2 py-0.5 font-mono text-[10px] text-[#0369A1] border border-[#BAE6FD]">
+                      {k.org_id || "default_org"} / {k.project_id || "default_project"}
                     </span>
                     <span
                       className={`inline-flex items-center rounded-sm px-2 py-0.5 font-mono text-[10px] font-semibold ${

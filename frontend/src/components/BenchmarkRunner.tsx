@@ -17,6 +17,7 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  Upload,
   XCircle,
 } from "lucide-react";
 import type {
@@ -321,6 +322,55 @@ export default function BenchmarkRunner() {
     URL.revokeObjectURL(url);
   };
 
+  const handleUploadLabelledJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setRunning(true);
+    setError(null);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const rawItems = Array.isArray(parsed) ? parsed : parsed?.labelled_items;
+      if (!Array.isArray(rawItems) || rawItems.length === 0) {
+        throw new Error("Expected a non-empty JSON array or { labelled_items: [...] } payload.");
+      }
+      const normalizeVerdict = (v: unknown) => {
+        if (typeof v !== "string") return undefined;
+        const up = v.trim().toUpperCase();
+        return up === "HUMAN_REVIEW" ? "ESCALATE" : up;
+      };
+      const items = rawItems.map((item: Record<string, unknown>, idx: number) => {
+        const caseId = typeof item.case_id === "string" && item.case_id.trim() ? item.case_id.trim() : `LBL-${String(idx + 1).padStart(3, "0")}`;
+        const gold = normalizeVerdict(item.gold_verdict);
+        const expected = normalizeVerdict(item.expected_verdict) || gold || "ABSTAIN";
+        return {
+          ...item,
+          case_id: caseId,
+          name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : `Labelled Case ${caseId}`,
+          category: typeof item.category === "string" && item.category.trim() ? item.category.trim() : "LABELLED_EVAL",
+          policy: typeof item.policy === "string" ? item.policy.trim().toLowerCase() : "strict",
+          expected_verdict: expected,
+          ...(gold ? { gold_verdict: gold } : { gold_verdict: expected }),
+        };
+      });
+      const res = await fetch("/api/benchmark/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ labelled_items: items }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || `Labelled benchmark failed (${res.status})`);
+      }
+      setReport(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to run labelled dataset evaluation");
+    } finally {
+      setRunning(false);
+    }
+  };
+
   const getCorpusStatus = (scenario: StandardScenario) => {
     if (scenario.is_adversarial_trap && !scenario.target_corpus_id) {
       return {
@@ -417,6 +467,23 @@ export default function BenchmarkRunner() {
                 </button>
               </>
             )}
+
+            <label
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-[#CBD5E1] bg-white text-[13px] font-semibold text-[#0F172A] hover:bg-[#F1F5F9] transition-colors cursor-pointer ${
+                running ? "opacity-50 pointer-events-none" : ""
+              }`}
+              title="Upload human-labelled JSON array [{case_id, name, query, gold_verdict, policy, ref_date}] for calibrated <=2% Wilson 95% CI release gate"
+            >
+              <Upload className="w-4 h-4 text-[#0369A1]" />
+              <span>Upload Labelled JSON</span>
+              <input
+                type="file"
+                accept=".json,application/json"
+                onChange={(e) => void handleUploadLabelledJson(e)}
+                disabled={running}
+                className="sr-only"
+              />
+            </label>
 
             <button
               type="button"
